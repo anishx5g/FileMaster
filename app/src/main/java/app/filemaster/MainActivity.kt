@@ -736,6 +736,217 @@ private fun FileMasterScreen(
         )
     }
 
+    if (showCreateFileDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateFileDialog = false },
+            title = { Text("Create text file") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = newFileName, onValueChange = { newFileName = it },
+                        label = { Text("File name") }, singleLine = true)
+                    OutlinedTextField(value = newFileContent, onValueChange = { newFileContent = it },
+                        label = { Text("Content") }, minLines = 5, maxLines = 8)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val destination = rootUri?.let { DocumentFile.fromTreeUri(context, it) }
+                    val name = newFileName.trim()
+                    if (destination == null || name.isBlank() || name.contains("/") || name.contains("\\")) {
+                        notify("Enter a valid file name")
+                    } else {
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { createTextDocument(context, destination, name, newFileContent) }
+                            }
+                            if (result.isSuccess) {
+                                showCreateFileDialog = false
+                                refresh()
+                                notify("Text file created")
+                            } else notify("Could not create file: check storage permission")
+                        }
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showCreateFileDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showCreatePdfDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreatePdfDialog = false },
+            title = { Text("Create PDF") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(value = pdfFileName, onValueChange = { pdfFileName = it },
+                        label = { Text("PDF file name") }, singleLine = true)
+                    OutlinedTextField(value = pdfTitle, onValueChange = { pdfTitle = it },
+                        label = { Text("Document title") }, singleLine = true)
+                    OutlinedTextField(value = pdfBody, onValueChange = { pdfBody = it },
+                        label = { Text("Write your document") }, minLines = 6, maxLines = 12)
+                    Text("The PDF will be saved in your selected Main Storage folder.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val destination = rootUri?.let { DocumentFile.fromTreeUri(context, it) }
+                    val name = pdfFileName.trim()
+                    if (destination == null || name.isBlank() || name.contains("/") || name.contains("\\") || pdfBody.isBlank()) {
+                        notify("Enter a valid name and some document text")
+                    } else {
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { createPdfDocument(context, destination, name, pdfTitle, pdfBody) }
+                            }
+                            if (result.isSuccess) {
+                                showCreatePdfDialog = false
+                                refresh()
+                                notify("PDF created successfully")
+                            } else notify("Could not create PDF: check storage permission")
+                        }
+                    }
+                }) { Text("Create PDF") }
+            },
+            dismissButton = { TextButton(onClick = { showCreatePdfDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showMediaPlayer && mediaQueue.isNotEmpty()) {
+        val playbackKey = mediaQueue.map { it.uri }
+        val playback = remember(playbackKey, mediaIndex) {
+            ExoPlayer.Builder(context).build().apply {
+                setMediaItems(mediaQueue.map { MediaItem.fromUri(it.uri) }, mediaIndex, 0L)
+                prepare()
+                playWhenReady = true
+            }
+        }
+        DisposableEffect(playback) {
+            onDispose { playback.release() }
+        }
+        var playing by remember(playback) { mutableStateOf(playback.isPlaying) }
+        var currentPosition by remember(playback) { mutableLongStateOf(0L) }
+        var duration by remember(playback) { mutableLongStateOf(0L) }
+        var currentTrackIndex by remember(playback) { mutableIntStateOf(mediaIndex) }
+        var playbackSpeed by remember(playback) { mutableFloatStateOf(1f) }
+        LaunchedEffect(playback) {
+            while (true) {
+                playing = playback.isPlaying
+                currentPosition = playback.currentPosition.coerceAtLeast(0L)
+                duration = playback.duration.takeIf { it > 0L } ?: 0L
+                currentTrackIndex = playback.currentMediaItemIndex.coerceAtLeast(0)
+                delay(400)
+            }
+        }
+        Dialog(
+            onDismissRequest = { showMediaPlayer = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.96f),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column(Modifier.fillMaxSize().padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { showMediaPlayer = false }) {
+                            Icon(Icons.Default.ArrowBack, "Close player")
+                        }
+                        Text(
+                            mediaQueue.getOrNull(currentTrackIndex)?.name ?: "Media player",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        TextButton(onClick = {
+                            playbackSpeed = when (playbackSpeed) {
+                                1f -> 1.25f
+                                1.25f -> 1.5f
+                                1.5f -> 2f
+                                else -> 1f
+                            }
+                            playback.playbackParameters = PlaybackParameters(playbackSpeed)
+                        }) { Text("\${playbackSpeed}×") }
+                    }
+                    if (mediaIsVideo) {
+                        AndroidView(
+                            factory = { playerContext ->
+                                PlayerView(playerContext).apply {
+                                    player = playback
+                                    useController = true
+                                    keepScreenOn = true
+                                }
+                            },
+                            update = { it.player = playback },
+                            modifier = Modifier.fillMaxWidth().weight(1f)
+                        )
+                        Text("Video playback • use the on-screen controls to seek and pause.",
+                            modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Default.MusicNote, null, modifier = Modifier.size(104.dp),
+                                tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.height(20.dp))
+                            Text(mediaQueue.getOrNull(currentTrackIndex)?.name ?: "Unknown track",
+                                style = MaterialTheme.typography.titleLarge, maxLines = 2,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                overflow = TextOverflow.Ellipsis)
+                            Text("FileMaster Music", style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(28.dp))
+                            Slider(
+                                value = if (duration > 0L) (currentPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+                                onValueChange = { value -> if (duration > 0L) playback.seekTo((duration * value).toLong()) }
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(formatTime(currentPosition), style = MaterialTheme.typography.labelSmall)
+                                Text(formatTime(duration), style = MaterialTheme.typography.labelSmall)
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = { playback.seekToPreviousMediaItem() }) {
+                                    Icon(Icons.Default.SkipPrevious, "Previous track")
+                                }
+                                IconButton(onClick = { if (playback.isPlaying) playback.pause() else playback.play() },
+                                    modifier = Modifier.size(64.dp)) {
+                                    Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                        if (playing) "Pause" else "Play", modifier = Modifier.size(42.dp))
+                                }
+                                IconButton(onClick = { playback.seekToNextMediaItem() }) {
+                                    Icon(Icons.Default.SkipNext, "Next track")
+                                }
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Text("PLAY QUEUE", modifier = Modifier.align(Alignment.Start),
+                                style = MaterialTheme.typography.labelLarge)
+                            mediaQueue.forEachIndexed { index, item ->
+                                ListItem(
+                                    headlineContent = { Text(item.name ?: "Audio file", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    leadingContent = { Icon(Icons.Default.MusicNote, null) },
+                                    trailingContent = { if (index == currentTrackIndex) Icon(Icons.Default.PlayArrow, "Now playing") },
+                                    modifier = Modifier.fillMaxWidth().clickable { playback.seekTo(index, 0L); playback.play() }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showNewFolder) {
         AlertDialog(
             onDismissRequest = { showNewFolder = false },
