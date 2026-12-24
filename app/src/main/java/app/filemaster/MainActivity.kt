@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -134,6 +135,13 @@ private fun FileMasterScreen(
     var ascending by remember { mutableStateOf(true) }
     var recursiveSearch by remember { mutableStateOf(false) }
     var recursiveResults by remember { mutableStateOf<List<DocumentFile>>(emptyList()) }
+    val favorites = remember {
+        mutableStateListOf<Uri>().apply {
+            addAll(context.getSharedPreferences("filemaster", android.content.Context.MODE_PRIVATE)
+                .getStringSet("favorites", emptySet()).orEmpty().mapNotNull { runCatching { Uri.parse(it) }.getOrNull() })
+        }
+    }
+    var showFavorites by remember { mutableStateOf(false) }
     var clipboard by remember { mutableStateOf<List<DocumentFile>>(emptyList()) }
     var clipboardIsCut by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<Uri>() }
@@ -144,6 +152,7 @@ private fun FileMasterScreen(
         rootUri?.let { DocumentFile.fromTreeUri(context, it) }?.let(folderStack::add)
         selected.clear()
         search = ""
+        showFavorites = false
     }
 
     val currentFolder = folderStack.lastOrNull()
@@ -170,7 +179,14 @@ private fun FileMasterScreen(
             }
         }
     }
-    val unsortedEntries = if (search.isNotBlank() && recursiveSearch) recursiveResults else directSearchResults
+    val favoriteEntries = remember(favorites.toList(), refreshKey) {
+        favorites.mapNotNull { uri -> DocumentFile.fromSingleUri(context, uri) }
+    }
+    val unsortedEntries = when {
+        showFavorites -> favoriteEntries
+        search.isNotBlank() && recursiveSearch -> recursiveResults
+        else -> directSearchResults
+    }
     val visibleEntries = remember(unsortedEntries, sortMode, ascending) {
         val sorted = when (sortMode) {
             "Date" -> unsortedEntries.sortedBy { it.lastModified() }
@@ -180,7 +196,7 @@ private fun FileMasterScreen(
         }
         if (ascending) sorted else sorted.asReversed()
     }
-    val selectedFiles = (allEntries + recursiveResults).distinctBy { it.uri }.filter { it.uri in selected }
+    val selectedFiles = (allEntries + recursiveResults + favoriteEntries).distinctBy { it.uri }.filter { it.uri in selected }
 
     fun notify(message: String) {
         scope.launch { snackbar.showSnackbar(message) }
@@ -235,6 +251,15 @@ private fun FileMasterScreen(
                                 }
                             }) { Text("Restore") }
                         }
+                        TextButton(onClick = {
+                            selectedFiles.forEach { file ->
+                                if (file.uri !in favorites) favorites.add(file.uri)
+                            }
+                            context.getSharedPreferences("filemaster", android.content.Context.MODE_PRIVATE).edit()
+                                .putStringSet("favorites", favorites.map { it.toString() }.toSet()).apply()
+                            selected.clear()
+                            notify("Added to Favorites")
+                        }) { Text("☆ Favorite") }
                         IconButton(onClick = {
                             clipboard = selectedFiles
                             clipboardIsCut = false
@@ -280,6 +305,11 @@ private fun FileMasterScreen(
                         ) { Icon(Icons.Default.DriveFileRenameOutline, "Rename") }
                         IconButton(onClick = { showDeleteConfirm = true }) { Icon(Icons.Default.Delete, "Delete") }
                     } else {
+                        TextButton(onClick = {
+                            showFavorites = !showFavorites
+                            selected.clear()
+                            search = ""
+                        }) { Text(if (showFavorites) "All files" else "Favorites") }
                         IconButton(onClick = {
                             val trash = trashFolder
                             if (trash != null) { folderStack.add(trash); selected.clear() }
@@ -399,7 +429,7 @@ private fun FileMasterScreen(
                     Text("Include subfolders", style = MaterialTheme.typography.bodySmall)
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(currentFolder?.name ?: "Selected folder", style = MaterialTheme.typography.titleSmall,
+                Text(if (showFavorites) "Favorites" else currentFolder?.name ?: "Selected folder", style = MaterialTheme.typography.titleSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${visibleEntries.size} items • Sorted by $sortMode", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -419,7 +449,7 @@ private fun FileMasterScreen(
                         gridItems(visibleEntries, key = { it.uri.toString() }) { file ->
                             FileGridItem(file, file.uri in selected, {
                                 if (selected.isNotEmpty()) toggleSelection(selected, file.uri)
-                                else if (file.isDirectory) { folderStack.add(file); search = "" }
+                                else if (file.isDirectory) { folderStack.add(file); showFavorites = false; search = "" }
                                 else onOpenFile(file)
                             }, { toggleSelection(selected, file.uri) })
                         }
@@ -429,7 +459,7 @@ private fun FileMasterScreen(
                         items(visibleEntries, key = { it.uri.toString() }) { file ->
                             FileListItem(file, file.uri in selected, {
                                 if (selected.isNotEmpty()) toggleSelection(selected, file.uri)
-                                else if (file.isDirectory) { folderStack.add(file); search = "" }
+                                else if (file.isDirectory) { folderStack.add(file); showFavorites = false; search = "" }
                                 else onOpenFile(file)
                             }, { toggleSelection(selected, file.uri) })
                             HorizontalDivider()
