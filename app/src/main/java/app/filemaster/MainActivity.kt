@@ -518,66 +518,195 @@ private fun FileMasterScreen(
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
-            Text("Offline File Manager", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(10.dp))
-            Button(onClick = onPickFolder, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.FolderOpen, null)
-                Spacer(Modifier.width(8.dp))
-                Text(if (rootUri == null) "Choose a folder" else "Change folder")
-            }
-
             if (rootUri == null) {
-                Spacer(Modifier.height(16.dp))
-                Text("Choose a folder to grant FileMaster access. Android controls which folders can be selected.")
-            } else {
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Default.Search, null) },
-                    placeholder = { Text(if (recursiveSearch) "Search in folders and subfolders" else "Search in this folder") }
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = recursiveSearch, onCheckedChange = { recursiveSearch = it })
-                    Text("Include subfolders", style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(18.dp))
+                Text("Your files, one place", style = MaterialTheme.typography.headlineMedium)
+                Spacer(Modifier.height(8.dp))
+                Text("Choose a storage folder to start using FileMaster. You can change this permission any time.")
+                Spacer(Modifier.height(18.dp))
+                Button(onClick = onPickFolder, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.FolderOpen, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Choose main storage folder")
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(when { showFavorites -> "Favorite files"; showRecent -> "Recent files"; else -> currentFolder?.name ?: "Selected folder" }, style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${visibleEntries.size} items • Sorted by $sortMode", style = MaterialTheme.typography.labelMedium,
+                Spacer(Modifier.height(8.dp))
+                Text("Android will ask you to select the folder FileMaster may manage.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(4.dp))
-
-                if (visibleEntries.isEmpty()) {
-                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                        Text(if (search.isBlank()) "This folder is empty" else "No matching files")
-                    }
-                } else if (gridMode) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(132.dp),
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            } else if (activeSection == "Home") {
+                Column(Modifier.fillMaxSize()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
                     ) {
-                        gridItems(visibleEntries, key = { it.uri.toString() }) { file ->
-                            FileGridItem(file, file.uri in selected, {
-                                if (selected.isNotEmpty()) toggleSelection(selected, file.uri)
-                                else if (file.isDirectory) { folderStack.add(file); showFavorites = false; search = "" }
-                                else { recordRecent(context, file); openOrPreview(file) }
-                            }, { toggleSelection(selected, file.uri) })
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("MAIN STORAGE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(DocumentFile.fromTreeUri(context, rootUri)?.name ?: "Selected folder",
+                                style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val summary = dashboardSummary
+                            Text(
+                                summary?.let { it.files.toString() + " files • " + it.folders + " folders • " + formatSize(it.bytes) }
+                                    ?: "Reading selected folder…",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text("Counts are for the selected folder and include Recycle Bin contents.",
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            OutlinedButton(onClick = onPickFolder) { Text("Change storage folder") }
                         }
                     }
-                } else {
-                    LazyColumn(Modifier.weight(1f)) {
-                        items(visibleEntries, key = { it.uri.toString() }) { file ->
-                            FileListItem(file, file.uri in selected, {
-                                if (selected.isNotEmpty()) toggleSelection(selected, file.uri)
-                                else if (file.isDirectory) { folderStack.add(file); showFavorites = false; search = "" }
-                                else { recordRecent(context, file); openOrPreview(file) }
-                            }, { toggleSelection(selected, file.uri) })
-                            HorizontalDivider()
+                    Spacer(Modifier.height(14.dp))
+                    Text("Quick access", style = MaterialTheme.typography.titleLarge)
+                    Text("Browse, play and create", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(listOf("Main Storage", "Images", "Videos", "Music", "Documents", "New File", "PDF Creator", "Recent", "Favorites", "Recycle Bin")) { shortcut ->
+                            val icon = when (shortcut) {
+                                "Main Storage" -> Icons.Default.FolderOpen
+                                "Images" -> Icons.Default.Image
+                                "Videos" -> Icons.Default.VideoLibrary
+                                "Music" -> Icons.Default.MusicNote
+                                "Documents" -> Icons.Default.Description
+                                "New File" -> Icons.Default.Create
+                                "PDF Creator" -> Icons.Default.PictureAsPdf
+                                "Recent" -> Icons.Default.History
+                                "Favorites" -> Icons.Default.Star
+                                else -> Icons.Default.RestoreFromTrash
+                            }
+                            val hint = when (shortcut) {
+                                "Main Storage" -> "All folders and files"
+                                "Images" -> "Photos and pictures"
+                                "Videos" -> "Play video files"
+                                "Music" -> "Play audio files"
+                                "Documents" -> "PDF and documents"
+                                "New File" -> "Create a text file"
+                                "PDF Creator" -> "Make a PDF document"
+                                "Recent" -> "Opened files"
+                                "Favorites" -> "Saved files"
+                                else -> "Restore deleted files"
+                            }
+                            Card(
+                                modifier = Modifier.fillMaxWidth().height(104.dp).clickable {
+                                    when (shortcut) {
+                                        "Main Storage" -> openSection("Browse")
+                                        "Images", "Videos", "Music", "Documents" -> openSection(shortcut)
+                                        "New File" -> { newFileName = "New file.txt"; newFileContent = ""; showCreateFileDialog = true }
+                                        "PDF Creator" -> { pdfFileName = "Document.pdf"; pdfTitle = ""; pdfBody = ""; showCreatePdfDialog = true }
+                                        "Recent" -> openSection("Recent")
+                                        "Favorites" -> openSection("Favorites")
+                                        "Recycle Bin" -> {
+                                            openSection("Browse")
+                                            val trash = trashFolder
+                                            if (trash != null) folderStack.add(trash) else notify("Recycle Bin is empty")
+                                        }
+                                    }
+                                },
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                            ) {
+                                Row(
+                                    Modifier.fillMaxSize().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(shortcut, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(hint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Default.Search, null) },
+                        placeholder = { Text(if (recursiveSearch) "Search in folders and subfolders" else "Search files") }
+                    )
+                    if (activeSection == "Browse") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = recursiveSearch, onCheckedChange = { recursiveSearch = it })
+                            Text("Include subfolders", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        when {
+                            showFavorites -> "Favorite files"
+                            showRecent -> "Recent files"
+                            activeSection == "Browse" -> currentFolder?.name ?: "Main Storage"
+                            else -> activeSection
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Text("\${visibleEntries.size} items • Sorted by $sortMode", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
+                    if (visibleEntries.isEmpty()) {
+                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                            Text(if (search.isBlank()) "No files found in this section" else "No matching files")
+                        }
+                    } else if (gridMode) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(132.dp),
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            gridItems(visibleEntries, key = { it.uri.toString() }) { file ->
+                                FileGridItem(file, file.uri in selected, {
+                                    if (selected.isNotEmpty()) toggleSelection(selected, file.uri)
+                                    else if (file.isDirectory) {
+                                        folderStack.add(file)
+                                        activeSection = "Browse"
+                                        showFavorites = false
+                                        showRecent = false
+                                        search = ""
+                                    } else {
+                                        recordRecent(context, file)
+                                        when (activeSection) {
+                                            "Videos" -> launchMedia(categoryEntries, categoryEntries.indexOf(file), true)
+                                            "Music" -> launchMedia(categoryEntries, categoryEntries.indexOf(file), false)
+                                            else -> openOrPreview(file)
+                                        }
+                                    }
+                                }, { toggleSelection(selected, file.uri) })
+                            }
+                        }
+                    } else {
+                        LazyColumn(Modifier.weight(1f)) {
+                            items(visibleEntries, key = { it.uri.toString() }) { file ->
+                                FileListItem(file, file.uri in selected, {
+                                    if (selected.isNotEmpty()) toggleSelection(selected, file.uri)
+                                    else if (file.isDirectory) {
+                                        folderStack.add(file)
+                                        activeSection = "Browse"
+                                        showFavorites = false
+                                        showRecent = false
+                                        search = ""
+                                    } else {
+                                        recordRecent(context, file)
+                                        when (activeSection) {
+                                            "Videos" -> launchMedia(categoryEntries, categoryEntries.indexOf(file), true)
+                                            "Music" -> launchMedia(categoryEntries, categoryEntries.indexOf(file), false)
+                                            else -> openOrPreview(file)
+                                        }
+                                    }
+                                }, { toggleSelection(selected, file.uri) })
+                                HorizontalDivider()
+                            }
                         }
                     }
                 }
