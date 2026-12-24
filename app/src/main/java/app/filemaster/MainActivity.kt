@@ -274,14 +274,12 @@ private fun FileMasterScreen(
 
     fun openOrPreview(file: DocumentFile) {
         val mime = runCatching { context.contentResolver.getType(file.uri).orEmpty() }.getOrDefault("")
-        val extension = file.name.orEmpty().substringAfterLast(".", "").lowercase()
+        val name = file.name.orEmpty()
+        val extension = name.substringAfterLast(".", "").lowercase()
         val videoExtensions = setOf("mp4", "mkv", "webm", "3gp", "avi", "mov", "m4v", "ts")
         val audioExtensions = setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")
         if (mime.startsWith("video/") || extension in videoExtensions) { launchMedia(listOf(file), 0, true); return }
         if (mime.startsWith("audio/") || extension in audioExtensions) { launchMedia(listOf(file), 0, false); return }
-        val mime = runCatching { context.contentResolver.getType(file.uri).orEmpty() }.getOrDefault("")
-        val name = file.name.orEmpty()
-        val extension = name.substringAfterLast('.', "").lowercase()
         val textExtensions = setOf("txt", "md", "json", "xml", "csv", "log", "kt", "java", "js", "css", "html", "htm", "py", "yaml", "yml", "ini", "properties")
         val isText = mime.startsWith("text/") || extension in textExtensions || mime in setOf("application/json", "application/xml")
         val isImage = mime.startsWith("image/") || extension in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
@@ -411,6 +409,9 @@ private fun FileMasterScreen(
                             }
                         ) { Icon(Icons.Default.DriveFileRenameOutline, "Rename") }
                         IconButton(onClick = { showDeleteConfirm = true }) { Icon(Icons.Default.Delete, "Delete") }
+                    } else if (activeSection == "Home") {
+                        TextButton(onClick = onPickFolder) { Text("Change storage") }
+                        TextButton(onClick = onToggleTheme) { Text("Theme") }
                     } else {
                         TextButton(onClick = {
                             showFavorites = !showFavorites
@@ -474,7 +475,7 @@ private fun FileMasterScreen(
             )
         },
         floatingActionButton = {
-            if (rootUri != null) {
+            if (rootUri != null && activeSection != "Home") {
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (clipboard.isNotEmpty()) {
                         SmallFloatingActionButton(onClick = {
