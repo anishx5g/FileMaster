@@ -132,7 +132,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, UnstableApi::class)
 @Composable
 private fun FileMasterScreen(
     rootUri: Uri?,
@@ -569,7 +569,7 @@ private fun FileMasterScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(listOf("Main Storage", "Images", "Videos", "Music", "Documents", "New File", "PDF Creator", "Recent", "Favorites", "Recycle Bin")) { shortcut ->
+                        gridItems(listOf("Main Storage", "Images", "Videos", "Music", "Documents", "New File", "PDF Creator", "Recent", "Favorites", "Recycle Bin")) { shortcut ->
                             val icon = when (shortcut) {
                                 "Main Storage" -> Icons.Default.FolderOpen
                                 "Images" -> Icons.Default.Image
@@ -1327,6 +1327,155 @@ private fun formatSize(bytes: Long): String {
     val mb = kb / 1024.0
     if (mb < 1024) return String.format("%.1f MB", mb)
     return String.format("%.2f GB", mb / 1024.0)
+}
+
+private fun findCategoryDocuments(root: DocumentFile, category: String): List<DocumentFile> {
+    val images = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
+    val videos = setOf("mp4", "mkv", "webm", "3gp", "avi", "mov", "m4v", "ts")
+    val audio = setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr", "mid", "midi")
+    val documents = setOf("pdf", "txt", "md", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "csv", "json", "xml")
+    val pending = ArrayDeque<DocumentFile>()
+    val results = mutableListOf<DocumentFile>()
+    pending.add(root)
+    var visited = 0
+    while (pending.isNotEmpty() && visited < 20000 && results.size < 4000) {
+        val folder = pending.removeFirst()
+        val children = runCatching { folder.listFiles().toList() }.getOrDefault(emptyList())
+        for (child in children) {
+            visited++
+            if (child.isDirectory) {
+                if (child.name != ".FileMaster_Trash") pending.add(child)
+            } else {
+                val ext = child.name.orEmpty().substringAfterLast(".", "").lowercase()
+                val mime = child.type.orEmpty().lowercase()
+                val matches = when (category) {
+                    "Images" -> mime.startsWith("image/") || ext in images
+                    "Videos" -> mime.startsWith("video/") || ext in videos
+                    "Music" -> mime.startsWith("audio/") || ext in audio
+                    "Documents" -> mime.startsWith("text/") || mime == "application/pdf" ||
+                        mime.contains("document") || mime.contains("spreadsheet") || mime.contains("presentation") || ext in documents
+                    else -> false
+                }
+                if (matches) results.add(child)
+            }
+            if (visited >= 20000 || results.size >= 4000) break
+        }
+    }
+    return results.sortedBy { it.name.orEmpty().lowercase() }
+}
+
+private fun formatTime(milliseconds: Long): String {
+    val totalSeconds = (milliseconds / 1000L).coerceAtLeast(0L)
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return "%d:%02d".format(minutes, seconds)
+}
+
+private fun createTextDocument(
+    context: android.content.Context,
+    destination: DocumentFile,
+    requestedName: String,
+    content: String
+) {
+    val fileName = if (requestedName.contains(".")) requestedName else "$requestedName.txt"
+    require(fileName.isNotBlank() && !fileName.contains("/") && !fileName.contains("\\"))
+    val target = destination.createFile("text/plain", uniqueName(destination, fileName, false))
+        ?: error("Cannot create text file")
+    try {
+        val output = context.contentResolver.openOutputStream(target.uri, "w")
+            ?: error("Cannot write text file")
+        output.bufferedWriter(Charsets.UTF_8).use { it.write(content) }
+    } catch (error: Exception) {
+        target.delete()
+        throw error
+    }
+}
+
+private fun createPdfDocument(
+    context: android.content.Context,
+    destination: DocumentFile,
+    requestedName: String,
+    titleText: String,
+    bodyText: String
+) {
+    val fileName = if (requestedName.endsWith(".pdf", ignoreCase = true)) requestedName else "$requestedName.pdf"
+    require(fileName.isNotBlank() && !fileName.contains("/") && !fileName.contains("\\"))
+    require(bodyText.length <= 500000) { "Document text is too long" }
+    val target = destination.createFile("application/pdf", uniqueName(destination, fileName, false))
+        ?: error("Cannot create PDF file")
+    val document = PdfDocument()
+    try {
+        val pageWidth = 595
+        val pageHeight = 842
+        val margin = 48f
+        val titlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.BLACK
+            textSize = 23f
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+        }
+        val bodyPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.BLACK
+            textSize = 13f
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
+        }
+        var pageNumber = 1
+        var page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+        var canvas = page.canvas
+        var y = 76f
+        val heading = titleText.trim().ifBlank { fileName.removeSuffix(".pdf") }
+        wrapPdfLines(heading, titlePaint, pageWidth - margin * 2).forEach { line ->
+            if (y > pageHeight - margin) {
+                document.finishPage(page)
+                pageNumber++
+                page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+                canvas = page.canvas
+                y = 64f
+            }
+            canvas.drawText(line, margin, y, titlePaint)
+            y += 31f
+        }
+        y += 16f
+        wrapPdfLines(bodyText, bodyPaint, pageWidth - margin * 2).forEach { line ->
+            if (y > pageHeight - margin) {
+                document.finishPage(page)
+                pageNumber++
+                page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+                canvas = page.canvas
+                y = 64f
+            }
+            canvas.drawText(line, margin, y, bodyPaint)
+            y += 20f
+        }
+        document.finishPage(page)
+        val output = context.contentResolver.openOutputStream(target.uri, "w")
+            ?: error("Cannot open PDF output")
+        output.use { document.writeTo(it) }
+    } catch (error: Exception) {
+        target.delete()
+        throw error
+    } finally {
+        document.close()
+    }
+}
+
+private fun wrapPdfLines(text: String, paint: android.graphics.Paint, maxWidth: Float): List<String> {
+    val lines = mutableListOf<String>()
+    text.replace("\r\n", "\n").split('\n').forEach { paragraph ->
+        if (paragraph.isBlank()) {
+            lines.add("")
+        } else {
+            var current = ""
+            paragraph.trim().split(Regex("\\s+")).forEach { word ->
+                val candidate = if (current.isEmpty()) word else "$current $word"
+                if (current.isNotEmpty() && paint.measureText(candidate) > maxWidth) {
+                    lines.add(current)
+                    current = word
+                } else current = candidate
+            }
+            lines.add(current)
+        }
+    }
+    return lines
 }
 
 private fun readTextPreview(context: android.content.Context, file: DocumentFile): String {
