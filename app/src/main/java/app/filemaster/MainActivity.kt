@@ -1414,7 +1414,7 @@ private fun FileGridItem(
 private fun fileTypeIcon(file: DocumentFile): androidx.compose.ui.graphics.vector.ImageVector {
     if (file.isDirectory) return Icons.Default.Folder
     return when (file.name.orEmpty().substringAfterLast(".", "").lowercase()) {
-        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif" -> Icons.Default.Image
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif" -> Icons.Default.ImageIcon
         "mp4", "mkv", "webm", "3gp", "avi", "mov", "m4v", "ts" -> Icons.Default.VideoLibrary
         "mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr", "mid", "midi" -> Icons.Default.MusicNote
         "pdf" -> Icons.Default.PictureAsPdf
