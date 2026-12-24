@@ -1414,13 +1414,13 @@ private fun FileGridItem(
 private fun fileTypeIcon(file: DocumentFile): androidx.compose.ui.graphics.vector.ImageVector {
     if (file.isDirectory) return Icons.Default.Folder
     return when (file.name.orEmpty().substringAfterLast(".", "").lowercase()) {
-        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif" -> ImageIcon
-        "mp4", "mkv", "webm", "3gp", "avi", "mov", "m4v", "ts" -> VideoLibrary
-        "mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr", "mid", "midi" -> MusicNote
-        "pdf" -> PictureAsPdf
-        "zip", "7z", "rar", "tar", "gz", "bz2", "xz" -> FolderOpen
-        "txt", "md", "json", "xml", "csv", "log", "kt", "java", "js", "css", "html", "htm", "py", "yaml", "yml", "ini", "properties" -> Create
-        else -> Description
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif" -> Icons.Default.Image
+        "mp4", "mkv", "webm", "3gp", "avi", "mov", "m4v", "ts" -> Icons.Default.VideoLibrary
+        "mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr", "mid", "midi" -> Icons.Default.MusicNote
+        "pdf" -> Icons.Default.PictureAsPdf
+        "zip", "7z", "rar", "tar", "gz", "bz2", "xz" -> Icons.Default.FolderOpen
+        "txt", "md", "json", "xml", "csv", "log", "kt", "java", "js", "css", "html", "htm", "py", "yaml", "yml", "ini", "properties" -> Icons.Default.Create
+        else -> Icons.Default.Description
     }
 }
 
