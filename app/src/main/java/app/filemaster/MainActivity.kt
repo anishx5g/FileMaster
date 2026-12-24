@@ -26,7 +26,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Paste
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -111,7 +111,6 @@ private fun FileMasterScreen(
     var gridMode by remember { mutableStateOf(false) }
     var clipboard by remember { mutableStateOf<List<DocumentFile>>(emptyList()) }
     var clipboardIsCut by remember { mutableStateOf(false) }
-    var trashMode by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<Uri>() }
     val folderStack = remember(rootUri) { mutableStateListOf<DocumentFile>() }
 
@@ -127,6 +126,7 @@ private fun FileMasterScreen(
     val isTrashFolder = currentFolder?.name == ".FileMaster_Trash"
     val allEntries = remember(currentFolder?.uri, refreshKey) {
         currentFolder?.listFiles()
+            ?.filterNot { currentFolder.uri == folderStack.firstOrNull()?.uri && it.name == ".FileMaster_Trash" }
             ?.sortedWith(compareBy<DocumentFile> { !it.isDirectory }.thenBy { it.name.orEmpty().lowercase() })
             ?: emptyList()
     }
@@ -170,6 +170,25 @@ private fun FileMasterScreen(
                 },
                 actions = {
                     if (selected.isNotEmpty()) {
+                        if (isTrashFolder) {
+                            TextButton(onClick = {
+                                val targets = selectedFiles
+                                val destination = folderStack.firstOrNull()
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val root = destination ?: error("Root folder unavailable")
+                                            targets.forEach { item ->
+                                                copyDocument(item, root, context)
+                                                if (!item.delete()) error("Could not remove item from Recycle Bin")
+                                            }
+                                        }
+                                    }
+                                    refresh()
+                                    notify(if (result.isSuccess) "Restored to selected root folder" else "Restore failed; check folder access and free space")
+                                }
+                            }) { Text("Restore") }
+                        }
                         IconButton(onClick = {
                             clipboard = selectedFiles
                             clipboardIsCut = false
@@ -193,7 +212,7 @@ private fun FileMasterScreen(
                     } else {
                         IconButton(onClick = {
                             val trash = trashFolder
-                            if (trash != null) { folderStack.add(trash); trashMode = true; selected.clear() }
+                            if (trash != null) { folderStack.add(trash); selected.clear() }
                             else notify("Recycle Bin is empty")
                         }) { Icon(Icons.Default.RestoreFromTrash, "Recycle Bin") }
                         IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, "Refresh") }
@@ -238,7 +257,7 @@ private fun FileMasterScreen(
                                 }
                             }
                         }) {
-                            Icon(Icons.Default.Paste, "Paste here")
+                            Icon(Icons.Default.ContentPaste, "Paste here")
                         }
                     }
                     FloatingActionButton(onClick = { showNewFolder = true }) {
@@ -355,27 +374,36 @@ private fun FileMasterScreen(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Delete selected items?") },
-            text = { Text("Selected items will be moved to the Recycle Bin inside the selected root folder.") },
+            text = { Text(if (isTrashFolder) "Selected items will be permanently deleted." else "Selected items will be moved to the Recycle Bin inside the selected root folder.") },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteConfirm = false
                     val targets = selectedFiles
+                    val deletingFromTrash = isTrashFolder
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
                             runCatching {
-                                val root = rootUri?.let { DocumentFile.fromTreeUri(context, it) }
-                                    ?: error("Root folder unavailable")
-                                val trash = root.findFile(".FileMaster_Trash")
-                                    ?: root.createDirectory(".FileMaster_Trash")
-                                    ?: error("Cannot create Recycle Bin")
-                                targets.forEach { item ->
-                                    copyDocument(item, trash, context)
-                                    if (!item.delete()) error("Could not remove original item")
+                                if (deletingFromTrash) {
+                                    targets.forEach { item ->
+                                        if (!item.delete()) error("Could not permanently delete item")
+                                    }
+                                } else {
+                                    val root = rootUri?.let { DocumentFile.fromTreeUri(context, it) }
+                                        ?: error("Root folder unavailable")
+                                    val trash = root.findFile(".FileMaster_Trash")
+                                        ?: root.createDirectory(".FileMaster_Trash")
+                                        ?: error("Cannot create Recycle Bin")
+                                    targets.forEach { item ->
+                                        copyDocument(item, trash, context)
+                                        if (!item.delete()) error("Could not remove original item")
+                                    }
                                 }
                             }
                         }
                         refresh()
-                        notify(if (result.isSuccess) "Moved to Recycle Bin" else "Recycle Bin operation failed; check both folders")
+                        notify(if (result.isSuccess) {
+                            if (deletingFromTrash) "Permanently deleted" else "Moved to Recycle Bin"
+                        } else "Operation failed; check both folders")
                     }
                 }) { Text("Delete") }
             },
