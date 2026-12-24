@@ -1001,7 +1001,7 @@ private fun FileMasterScreen(
                                 context.getSharedPreferences("filemaster", android.content.Context.MODE_PRIVATE)
                                     .edit().putStringSet("favorites", favorites.map { it.toString() }.toSet()).apply()
                                 notify(if (target.uri in favorites) "Added to Favorites" else "Removed from Favorites")
-                            }) { Text(if (previewFile?.uri in favorites) "♥" else "♡") }
+                            }) { Text(if (previewFile?.uri?.let { it in favorites } == true) "♥" else "♡") }
                             TextButton(onClick = { imageEditing = true }) { Text("Edit") }
                             TextButton(onClick = {
                                 val target = previewFile
@@ -2068,7 +2068,7 @@ private fun writeBitmap(context: android.content.Context, uri: Uri, name: String
 }
 
 private fun saveBitmapToDocument(context: android.content.Context, target: DocumentFile, bitmap: Bitmap) {
-    require(target.name.orEmpty().substringAfterLast(".", "").lowercase() !in setOf("gif", "heic", "heif", "avif", "bmp")) {
+    require(target.name.orEmpty().substringAfterLast(".", "").lowercase() in setOf("jpg", "jpeg", "png", "webp")) {
         "Saving this image format in-place is not supported. Use Save As with JPG, PNG or WEBP."
     }
     writeBitmap(context, target.uri, target.name ?: "image.jpg", bitmap)
@@ -2082,6 +2082,9 @@ private fun saveBitmapAsNewDocument(
 ) {
     val name = if (requestedName.contains(".")) requestedName else "$requestedName.jpg"
     require(name.isNotBlank() && !name.contains("/") && !name.contains("\\\\"))
+    require(name.substringAfterLast(".", "").lowercase() in setOf("jpg", "jpeg", "png", "webp")) {
+        "Save As supports JPG, PNG and WEBP images."
+    }
     val target = destination.createFile(imageMime(name), uniqueName(destination, name, false))
         ?: error("Cannot create new image")
     try {
