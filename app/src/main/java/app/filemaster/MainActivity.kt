@@ -1,6 +1,7 @@
 package app.filemaster
 
 import android.content.Intent
+import android.content.ContentUris
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfDocument
@@ -9,6 +10,7 @@ import android.os.Bundle
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.core.content.FileProvider
 import androidx.activity.compose.BackHandler
@@ -180,6 +182,8 @@ private fun FileMasterScreen(
     var previewError by remember { mutableStateOf<String?>(null) }
     var showRename by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showActionMenu by remember { mutableStateOf(false) }
+    var infoFile by remember { mutableStateOf<DocumentFile?>(null) }
     var showZipDialog by remember { mutableStateOf(false) }
     var archiveName by remember { mutableStateOf("Archive") }
     var showStorageDialog by remember { mutableStateOf(false) }
@@ -223,7 +227,7 @@ private fun FileMasterScreen(
         if (activeSection in setOf("Images", "Videos", "Music", "Documents")) {
             val root = rootFolder
             categoryEntries = if (root == null) emptyList() else withContext(Dispatchers.IO) {
-                findCategoryDocuments(root, activeSection)
+                findCategoryDocuments(context, root, activeSection)
             }
         } else {
             categoryEntries = emptyList()
@@ -379,78 +383,7 @@ private fun FileMasterScreen(
                 },
                 actions = {
                     if (selected.isNotEmpty()) {
-                        if (isTrashFolder) {
-                            TextButton(onClick = {
-                                val targets = selectedFiles
-                                val destination = folderStack.firstOrNull()
-                                scope.launch {
-                                    val result = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            val root = destination ?: error("Root folder unavailable")
-                                            targets.forEach { item ->
-                                                copyDocument(item, root, context)
-                                                if (!item.delete()) error("Could not remove item from Recycle Bin")
-                                            }
-                                        }
-                                    }
-                                    refresh()
-                                    notify(if (result.isSuccess) "Restored to selected root folder" else "Restore failed; check folder access and free space")
-                                }
-                            }) { Text("Restore") }
-                        }
-                        TextButton(onClick = {
-                            selectedFiles.filterNot { it.isDirectory }.forEach { file ->
-                                if (file.uri !in favorites) favorites.add(file.uri)
-                            }
-                            context.getSharedPreferences("filemaster", android.content.Context.MODE_PRIVATE).edit()
-                                .putStringSet("favorites", favorites.map { it.toString() }.toSet()).apply()
-                            selected.clear()
-                            notify("Favorite files saved")
-                        }) { Text("☆ Favorite") }
-                        IconButton(onClick = {
-                            clipboard = selectedFiles
-                            clipboardIsCut = false
-                            selected.clear()
-                            notify("Copied to clipboard")
-                        }) { Icon(Icons.Default.ContentCopy, "Copy") }
-                        IconButton(onClick = {
-                            clipboard = selectedFiles
-                            clipboardIsCut = true
-                            selected.clear()
-                            notify("Ready to move")
-                        }) { Icon(Icons.Default.ContentCut, "Cut") }
-                        if (!isTrashFolder) {
-                            TextButton(onClick = {
-                                archiveName = "Archive"
-                                showZipDialog = true
-                            }) { Text("Create ZIP") }
-                        }
-                        if (selectedFiles.size == 1 &&
-                            selectedFiles.firstOrNull()?.name?.endsWith(".zip", ignoreCase = true) == true) {
-                            TextButton(onClick = {
-                                val archive = selectedFiles.first()
-                                val destination = currentFolder
-                                if (destination == null) {
-                                    notify("Choose a destination folder first")
-                                } else {
-                                    scope.launch {
-                                        val result = withContext(Dispatchers.IO) {
-                                            runCatching { extractZipArchive(archive, destination, context) }
-                                        }
-                                        refresh()
-                                        notify(if (result.isSuccess) "ZIP extracted" else "Extraction failed; check archive and storage")
-                                    }
-                                }
-                            }) { Text("Extract") }
-                        }
-                        IconButton(
-                            enabled = selectedFiles.size == 1,
-                            onClick = {
-                                renameValue = selectedFiles.firstOrNull()?.name.orEmpty()
-                                showRename = true
-                            }
-                        ) { Icon(Icons.Default.DriveFileRenameOutline, "Rename") }
-                        IconButton(onClick = { showDeleteConfirm = true }) { Icon(Icons.Default.Delete, "Delete") }
+                        // Selection actions live in the bottom three-dot menu, like ZArchiver.
                     } else if (activeSection == "Home") {
                         TextButton(onClick = onPickFolder) { Text("Change storage") }
                         TextButton(onClick = onToggleTheme) { Text("Theme") }
@@ -526,42 +459,194 @@ private fun FileMasterScreen(
         },
         floatingActionButton = {
             if (rootFolder != null && activeSection != "Home") {
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (clipboard.isNotEmpty()) {
-                        SmallFloatingActionButton(onClick = {
-                            val destination = currentFolder
-                            if (destination == null) {
-                                notify("Choose a destination folder first")
-                            } else {
-                                val pending = clipboard
-                                val cut = clipboardIsCut
-                                scope.launch {
-                                    val result = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            pending.forEach { source ->
-                                                if (source.uri != destination.uri && source.parentFile?.uri != destination.uri && !isDescendant(destination, source)) {
-                                                    copyDocument(source, destination, context)
-                                                    if (cut) source.delete()
+                Box {
+                    FloatingActionButton(onClick = { showActionMenu = true }) {
+                        Icon(
+                            if (selected.isEmpty()) Icons.Default.Add else Icons.Default.MoreVert,
+                            if (selected.isEmpty()) "Create" else "Selected file actions"
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showActionMenu,
+                        onDismissRequest = { showActionMenu = false },
+                        modifier = Modifier.widthIn(min = 224.dp)
+                    ) {
+                        if (selected.isNotEmpty()) {
+                            val one = selectedFiles.singleOrNull()
+                            if (one != null) {
+                                DropdownMenuItem(
+                                    text = { Text(if (one.isDirectory) "Open folder" else "Open") },
+                                    onClick = {
+                                        showActionMenu = false
+                                        if (one.isDirectory) {
+                                            folderStack.add(one)
+                                            activeSection = "Browse"
+                                            showFavorites = false
+                                            showRecent = false
+                                            search = ""
+                                            selected.clear()
+                                        } else {
+                                            recordRecent(context, one)
+                                            selected.clear()
+                                            openOrPreview(one)
+                                        }
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Compress to *.zip") },
+                                onClick = { showActionMenu = false; archiveName = "Archive"; showZipDialog = true }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Compress to *.7z (Stage 6)") },
+                                enabled = false,
+                                onClick = {}
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Compress… (Stage 6)") },
+                                enabled = false,
+                                onClick = {}
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Copy") },
+                                onClick = {
+                                    clipboard = selectedFiles.toList()
+                                    clipboardIsCut = false
+                                    selected.clear()
+                                    showActionMenu = false
+                                    notify("Copied to clipboard")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Cut") },
+                                onClick = {
+                                    clipboard = selectedFiles.toList()
+                                    clipboardIsCut = true
+                                    selected.clear()
+                                    showActionMenu = false
+                                    notify("Ready to move")
+                                }
+                            )
+                            if (one != null && one.name.orEmpty().endsWith(".zip", ignoreCase = true)) {
+                                DropdownMenuItem(
+                                    text = { Text("Extract here") },
+                                    onClick = {
+                                        showActionMenu = false
+                                        val destination = currentFolder
+                                        scope.launch {
+                                            val result = withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    extractZipArchive(one, destination ?: error("Choose a destination"), context)
                                                 }
+                                            }
+                                            selected.clear()
+                                            refresh()
+                                            notify(if (result.isSuccess) "ZIP extracted" else "Extraction failed; check archive and storage")
+                                        }
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Delete") },
+                                onClick = { showActionMenu = false; showDeleteConfirm = true }
+                            )
+                            if (one != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Rename") },
+                                    onClick = {
+                                        renameValue = one.name.orEmpty()
+                                        showActionMenu = false
+                                        showRename = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Information") },
+                                    onClick = { infoFile = one; showActionMenu = false }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Add to Favorites") },
+                                onClick = {
+                                    selectedFiles.filterNot { it.isDirectory }.forEach { if (it.uri !in favorites) favorites.add(it.uri) }
+                                    context.getSharedPreferences("filemaster", android.content.Context.MODE_PRIVATE).edit()
+                                        .putStringSet("favorites", favorites.map { it.toString() }.toSet()).apply()
+                                    selected.clear()
+                                    showActionMenu = false
+                                    notify("Added to Favorites")
+                                }
+                            )
+                            if (isTrashFolder) {
+                                DropdownMenuItem(
+                                    text = { Text("Restore") },
+                                    onClick = {
+                                        val targets = selectedFiles.toList()
+                                        val destination = folderStack.firstOrNull()
+                                        showActionMenu = false
+                                        scope.launch {
+                                            val result = withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    val root = destination ?: error("Root folder unavailable")
+                                                    targets.forEach { item ->
+                                                        copyDocument(item, root, context)
+                                                        if (!item.delete()) error("Could not remove item from Recycle Bin")
+                                                    }
+                                                }
+                                            }
+                                            selected.clear()
+                                            refresh()
+                                            notify(if (result.isSuccess) "Restored to Main Storage" else "Restore failed; check storage")
+                                        }
+                                    }
+                                )
+                            }
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("New Folder") },
+                                onClick = { showActionMenu = false; showNewFolder = true }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("New File") },
+                                onClick = { showActionMenu = false; showCreateFileDialog = true }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Create PDF") },
+                                onClick = { showActionMenu = false; showCreatePdfDialog = true }
+                            )
+                            if (clipboard.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text(if (clipboardIsCut) "Paste / Move here" else "Paste here") },
+                                    onClick = {
+                                        val destination = currentFolder
+                                        val pending = clipboard
+                                        val cut = clipboardIsCut
+                                        showActionMenu = false
+                                        if (destination == null) {
+                                            notify("Choose a destination folder first")
+                                        } else {
+                                            scope.launch {
+                                                val result = withContext(Dispatchers.IO) {
+                                                    runCatching {
+                                                        pending.forEach { source ->
+                                                            if (source.uri != destination.uri && source.parentFile?.uri != destination.uri && !isDescendant(destination, source)) {
+                                                                copyDocument(source, destination, context)
+                                                                if (cut && !source.delete()) error("Could not remove source after move")
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if (result.isSuccess) {
+                                                    clipboard = emptyList()
+                                                    clipboardIsCut = false
+                                                    refresh()
+                                                    notify(if (cut) "Move completed" else "Paste completed")
+                                                } else notify("Paste failed: check folder access and free space")
                                             }
                                         }
                                     }
-                                    if (result.isSuccess) {
-                                        clipboard = emptyList()
-                                        clipboardIsCut = false
-                                        refresh()
-                                        notify(if (cut) "Move completed" else "Paste completed")
-                                    } else {
-                                        notify("Paste failed: check folder access and available space")
-                                    }
-                                }
+                                )
                             }
-                        }) {
-                            Icon(Icons.Default.ContentPaste, "Paste here")
                         }
-                    }
-                    FloatingActionButton(onClick = { showNewFolder = true }) {
-                        Icon(Icons.Default.CreateNewFolder, "New folder")
                     }
                 }
             }
@@ -760,7 +845,10 @@ private fun FileMasterScreen(
                                             else -> openOrPreview(file)
                                         }
                                     }
-                                }, { toggleSelection(selected, file.uri) }, { toggleSelection(selected, file.uri) })
+                                }, {
+                                    if (file.uri !in selected) { selected.clear(); selected.add(file.uri) }
+                                    showActionMenu = true
+                                }, { toggleSelection(selected, file.uri) })
                             }
                         }
                     } else {
@@ -1037,6 +1125,24 @@ private fun FileMasterScreen(
                 }) { Text("Create") }
             },
             dismissButton = { TextButton(onClick = { showNewFolder = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (infoFile != null) {
+        val file = infoFile!!
+        AlertDialog(
+            onDismissRequest = { infoFile = null },
+            title = { Text("Information") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(file.name ?: "Unnamed", style = MaterialTheme.typography.titleMedium)
+                    Text(if (file.isDirectory) "Type: Folder" else "Type: ${file.type ?: "File"}")
+                    if (!file.isDirectory) Text("Size: ${formatSize(file.length())}")
+                    Text("Modified: ${file.lastModified().takeIf { it > 0 }?.let { DateFormat.getDateTimeInstance().format(Date(it)) } ?: "Unknown"}")
+                    Text("Location: ${file.uri}", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { infoFile = null }) { Text("Close") } }
         )
     }
 
@@ -1433,39 +1539,86 @@ private fun formatSize(bytes: Long): String {
     return String.format("%.2f GB", mb / 1024.0)
 }
 
-private fun findCategoryDocuments(root: DocumentFile, category: String): List<DocumentFile> {
-    val images = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
-    val videos = setOf("mp4", "mkv", "webm", "3gp", "avi", "mov", "m4v", "ts")
-    val audio = setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr", "mid", "midi")
-    val documents = setOf("pdf", "txt", "md", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "csv", "json", "xml")
-    val pending = ArrayDeque<DocumentFile>()
-    val results = mutableListOf<DocumentFile>()
-    pending.add(root)
-    var visited = 0
-    while (pending.isNotEmpty() && visited < 20000 && results.size < 4000) {
-        val folder = pending.removeFirst()
-        val children = runCatching { folder.listFiles().toList() }.getOrDefault(emptyList())
-        for (child in children) {
-            visited++
-            if (child.isDirectory) {
-                if (child.name != ".FileMaster_Trash") pending.add(child)
-            } else {
-                val ext = child.name.orEmpty().substringAfterLast(".", "").lowercase()
-                val mime = child.type.orEmpty().lowercase()
-                val matches = when (category) {
-                    "Images" -> mime.startsWith("image/") || ext in images
-                    "Videos" -> mime.startsWith("video/") || ext in videos
-                    "Music" -> mime.startsWith("audio/") || ext in audio
-                    "Documents" -> mime.startsWith("text/") || mime == "application/pdf" ||
-                        mime.contains("document") || mime.contains("spreadsheet") || mime.contains("presentation") || ext in documents
-                    else -> false
-                }
-                if (matches) results.add(child)
-            }
-            if (visited >= 20000 || results.size >= 4000) break
+private fun findCategoryDocuments(
+    context: android.content.Context,
+    root: DocumentFile?,
+    category: String
+): List<DocumentFile> {
+    val imageExt = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif")
+    val videoExt = setOf("mp4", "mkv", "webm", "3gp", "avi", "mov", "m4v", "ts", "mpeg", "mpg")
+    val audioExt = setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr", "mid", "midi", "wma")
+    val documentExt = setOf(
+        "pdf", "txt", "md", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+        "odt", "ods", "odp", "csv", "json", "xml", "html", "htm", "epub"
+    )
+    fun matches(name: String, mimeValue: String?): Boolean {
+        val ext = name.substringAfterLast(".", "").lowercase()
+        val mime = mimeValue.orEmpty().lowercase()
+        return when (category) {
+            "Images" -> mime.startsWith("image/") || ext in imageExt
+            "Videos" -> mime.startsWith("video/") || ext in videoExt
+            "Music" -> mime.startsWith("audio/") || ext in audioExt
+            "Documents" -> mime.startsWith("text/") || mime == "application/pdf" ||
+                mime.contains("document") || mime.contains("spreadsheet") ||
+                mime.contains("presentation") || ext in documentExt
+            else -> false
         }
     }
-    return results.sortedBy { it.name.orEmpty().lowercase() }
+
+    val results = LinkedHashMap<String, DocumentFile>()
+    val collection = MediaStore.Files.getContentUri("external")
+    val projection = arrayOf(
+        MediaStore.MediaColumns._ID,
+        MediaStore.MediaColumns.DISPLAY_NAME,
+        MediaStore.MediaColumns.MIME_TYPE
+    )
+    try {
+        context.contentResolver.query(
+            collection,
+            projection,
+            null,
+            null,
+            "${MediaStore.MediaColumns.DISPLAY_NAME} COLLATE NOCASE ASC"
+        )?.use { cursor ->
+            val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val mimeColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(nameColumn) ?: continue
+                val mime = if (cursor.isNull(mimeColumn)) null else cursor.getString(mimeColumn)
+                if (matches(name, mime)) {
+                    val uri = ContentUris.withAppendedId(collection, cursor.getLong(idColumn))
+                    DocumentFile.fromSingleUri(context, uri)?.let { results[uri.toString()] = it }
+                }
+            }
+        }
+    } catch (_: Exception) {
+        // The recursive storage scan below is retained as a fallback for providers/devices
+        // where MediaStore does not expose a category index.
+    }
+
+    // SAF-only users may not have broad MediaStore visibility; include files reachable
+    // from the selected storage tree. The all-files-access path is indexed by MediaStore.
+    if (results.isEmpty() && root != null) {
+        val pending = ArrayDeque<DocumentFile>()
+        pending.add(root)
+        var visited = 0
+        while (pending.isNotEmpty() && visited < 100000 && results.size < 20000) {
+            val folder = pending.removeFirst()
+            val children = runCatching { folder.listFiles().toList() }.getOrDefault(emptyList())
+            for (child in children) {
+                visited++
+                if (child.isDirectory) {
+                    if (child.name != ".FileMaster_Trash") pending.add(child)
+                } else {
+                    val name = child.name.orEmpty()
+                    if (matches(name, child.type)) results[child.uri.toString()] = child
+                }
+                if (visited >= 100000 || results.size >= 20000) break
+            }
+        }
+    }
+    return results.values.sortedBy { it.name.orEmpty().lowercase() }
 }
 
 private fun formatTime(milliseconds: Long): String {
