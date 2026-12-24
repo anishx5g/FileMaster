@@ -7,6 +7,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,21 +18,30 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Paste
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
@@ -45,12 +56,9 @@ class MainActivity : ComponentActivity() {
                     uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
-                selectedTree = uri
-                refreshKey++
-            } catch (_: SecurityException) {
-                selectedTree = uri
-                refreshKey++
-            }
+            } catch (_: SecurityException) { }
+            selectedTree = uri
+            refreshKey++
         }
     }
 
@@ -64,10 +72,6 @@ class MainActivity : ComponentActivity() {
                     refreshKey = refreshKey,
                     onPickFolder = { folderPicker.launch(null) },
                     onRefresh = { refreshKey++ },
-                    onCreateFolder = { name ->
-                        selectedTree?.let { DocumentFile.fromTreeUri(this, it)?.createDirectory(name) }
-                        refreshKey++
-                    },
                     onToggleTheme = { dark = !dark },
                     onOpenFile = { file ->
                         try {
@@ -76,9 +80,7 @@ class MainActivity : ComponentActivity() {
                                 setDataAndType(file.uri, mime)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             })
-                        } catch (_: Exception) {
-                            // No compatible viewer is installed, or Android denied access.
-                        }
+                        } catch (_: Exception) { }
                     }
                 )
             }
@@ -86,26 +88,35 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun FileMasterScreen(
     rootUri: Uri?,
     refreshKey: Int,
     onPickFolder: () -> Unit,
     onRefresh: () -> Unit,
-    onCreateFolder: (String) -> Unit,
     onToggleTheme: () -> Unit,
     onOpenFile: (DocumentFile) -> Unit
 ) {
-    var showDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var showNewFolder by remember { mutableStateOf(false) }
+    var showRename by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     var folderName by remember { mutableStateOf("") }
+    var renameValue by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     var gridMode by remember { mutableStateOf(false) }
+    var clipboard by remember { mutableStateOf<List<DocumentFile>>(emptyList()) }
+    var clipboardIsCut by remember { mutableStateOf(false) }
+    val selected = remember { mutableStateListOf<Uri>() }
     val folderStack = remember(rootUri) { mutableStateListOf<DocumentFile>() }
 
     LaunchedEffect(rootUri) {
         folderStack.clear()
-        rootUri?.let { DocumentFile.fromTreeUri(AppContextHolder.context, it) }?.let(folderStack::add)
+        rootUri?.let { DocumentFile.fromTreeUri(context, it) }?.let(folderStack::add)
+        selected.clear()
         search = ""
     }
 
@@ -119,18 +130,34 @@ private fun FileMasterScreen(
         if (search.isBlank()) allEntries
         else allEntries.filter { it.name.orEmpty().contains(search.trim(), ignoreCase = true) }
     }
+    val selectedFiles = allEntries.filter { it.uri in selected }
 
-    BackHandler(enabled = folderStack.size > 1) {
-        folderStack.removeAt(folderStack.lastIndex)
-        search = ""
+    fun notify(message: String) {
+        scope.launch { snackbar.showSnackbar(message) }
+    }
+
+    fun refresh() {
+        selected.clear()
+        onRefresh()
+    }
+
+    BackHandler(enabled = selected.isNotEmpty() || folderStack.size > 1) {
+        if (selected.isNotEmpty()) selected.clear()
+        else {
+            folderStack.removeAt(folderStack.lastIndex)
+            search = ""
+        }
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text("FileMaster") },
+                title = { Text(if (selected.isEmpty()) "FileMaster" else "${selected.size} selected") },
                 navigationIcon = {
-                    if (folderStack.size > 1) {
+                    if (selected.isNotEmpty()) {
+                        IconButton(onClick = { selected.clear() }) { Icon(Icons.Default.ArrowBack, "Clear selection") }
+                    } else if (folderStack.size > 1) {
                         IconButton(onClick = {
                             folderStack.removeAt(folderStack.lastIndex)
                             search = ""
@@ -138,18 +165,76 @@ private fun FileMasterScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, "Refresh") }
-                    IconButton(onClick = { gridMode = !gridMode }) {
-                        Icon(if (gridMode) Icons.Default.ViewList else Icons.Default.GridView, "Change view")
+                    if (selected.isNotEmpty()) {
+                        IconButton(onClick = {
+                            clipboard = selectedFiles
+                            clipboardIsCut = false
+                            selected.clear()
+                            notify("Copied to clipboard")
+                        }) { Icon(Icons.Default.ContentCopy, "Copy") }
+                        IconButton(onClick = {
+                            clipboard = selectedFiles
+                            clipboardIsCut = true
+                            selected.clear()
+                            notify("Ready to move")
+                        }) { Icon(Icons.Default.ContentCut, "Cut") }
+                        IconButton(
+                            enabled = selectedFiles.size == 1,
+                            onClick = {
+                                renameValue = selectedFiles.firstOrNull()?.name.orEmpty()
+                                showRename = true
+                            }
+                        ) { Icon(Icons.Default.DriveFileRenameOutline, "Rename") }
+                        IconButton(onClick = { showDeleteConfirm = true }) { Icon(Icons.Default.Delete, "Delete") }
+                    } else {
+                        IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, "Refresh") }
+                        IconButton(onClick = { gridMode = !gridMode }) {
+                            Icon(if (gridMode) Icons.Default.ViewList else Icons.Default.GridView, "Change view")
+                        }
+                        TextButton(onClick = onToggleTheme) { Text("Theme") }
                     }
-                    TextButton(onClick = onToggleTheme) { Text("Theme") }
                 }
             )
         },
         floatingActionButton = {
             if (rootUri != null) {
-                FloatingActionButton(onClick = { showDialog = true }) {
-                    Icon(Icons.Default.CreateNewFolder, "New folder")
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (clipboard.isNotEmpty()) {
+                        SmallFloatingActionButton(onClick = {
+                            val destination = currentFolder
+                            if (destination == null) {
+                                notify("Choose a destination folder first")
+                            } else {
+                                val pending = clipboard
+                                val cut = clipboardIsCut
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            pending.forEach { source ->
+                                                if (source.uri != destination.uri && !isDescendant(destination, source)) {
+                                                    copyDocument(source, destination, context)
+                                                    if (cut) source.delete()
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (result.isSuccess) {
+                                        clipboard = emptyList()
+                                        clipboardIsCut = false
+                                        refresh()
+                                        notify(if (cut) "Move completed" else "Paste completed")
+                                    } else {
+                                        notify("Paste failed: check folder access and available space")
+                                    }
+                                }
+                            }
+                        }) {
+                            Icon(Icons.Default.Paste, "Paste here")
+                        }
+                    }
+                    FloatingActionButton(onClick = { showNewFolder = true }) {
+                        Icon(Icons.Default.CreateNewFolder, "New folder")
+                    }
                 }
             }
         }
@@ -177,12 +262,8 @@ private fun FileMasterScreen(
                     placeholder = { Text("Search in this folder") }
                 )
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    text = currentFolder?.name ?: "Selected folder",
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(currentFolder?.name ?: "Selected folder", style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${visibleEntries.size} items", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
@@ -199,23 +280,21 @@ private fun FileMasterScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         gridItems(visibleEntries, key = { it.uri.toString() }) { file ->
-                            FileGridItem(file) {
-                                if (file.isDirectory) {
-                                    folderStack.add(file)
-                                    search = ""
-                                } else onOpenFile(file)
-                            }
+                            FileGridItem(file, file.uri in selected, {
+                                if (selected.isNotEmpty()) toggleSelection(selected, file.uri)
+                                else if (file.isDirectory) { folderStack.add(file); search = "" }
+                                else onOpenFile(file)
+                            }, { toggleSelection(selected, file.uri) })
                         }
                     }
                 } else {
                     LazyColumn(Modifier.weight(1f)) {
                         items(visibleEntries, key = { it.uri.toString() }) { file ->
-                            FileListItem(file) {
-                                if (file.isDirectory) {
-                                    folderStack.add(file)
-                                    search = ""
-                                } else onOpenFile(file)
-                            }
+                            FileListItem(file, file.uri in selected, {
+                                if (selected.isNotEmpty()) toggleSelection(selected, file.uri)
+                                else if (file.isDirectory) { folderStack.add(file); search = "" }
+                                else onOpenFile(file)
+                            }, { toggleSelection(selected, file.uri) })
                             HorizontalDivider()
                         }
                     }
@@ -224,67 +303,133 @@ private fun FileMasterScreen(
         }
     }
 
-    if (showDialog) {
+    if (showNewFolder) {
         AlertDialog(
-            onDismissRequest = { showDialog = false },
+            onDismissRequest = { showNewFolder = false },
             title = { Text("Create folder") },
-            text = {
-                OutlinedTextField(
-                    value = folderName,
-                    onValueChange = { folderName = it },
-                    label = { Text("Folder name") },
-                    singleLine = true
-                )
-            },
+            text = { OutlinedTextField(value = folderName, onValueChange = { folderName = it },
+                label = { Text("Folder name") }, singleLine = true) },
             confirmButton = {
                 TextButton(onClick = {
                     val name = folderName.trim()
-                    if (name.isNotEmpty()) {
-                        currentFolder?.createDirectory(name)
-                        onRefresh()
-                    }
+                    val created = if (name.isNotEmpty()) currentFolder?.createDirectory(name) else null
                     folderName = ""
-                    showDialog = false
+                    showNewFolder = false
+                    if (created != null) refresh() else notify("Could not create folder")
                 }) { Text("Create") }
             },
-            dismissButton = {
-                TextButton(onClick = { showDialog = false }) { Text("Cancel") }
-            }
+            dismissButton = { TextButton(onClick = { showNewFolder = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showRename) {
+        AlertDialog(
+            onDismissRequest = { showRename = false },
+            title = { Text("Rename") },
+            text = { OutlinedTextField(value = renameValue, onValueChange = { renameValue = it },
+                label = { Text("New name") }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val file = selectedFiles.singleOrNull()
+                    val name = renameValue.trim()
+                    val ok = file != null && name.isNotBlank() && !name.contains("/") && file.renameTo(name)
+                    showRename = false
+                    if (ok) { refresh(); notify("Renamed successfully") }
+                    else notify("Rename failed")
+                }) { Text("Rename") }
+            },
+            dismissButton = { TextButton(onClick = { showRename = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete selected items?") },
+            text = { Text("This will permanently delete ${selectedFiles.size} selected item(s). This version does not yet have a Recycle Bin.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    val targets = selectedFiles
+                    scope.launch {
+                        val deleted = withContext(Dispatchers.IO) { targets.count { it.delete() } }
+                        refresh()
+                        notify(if (deleted == targets.size) "Deleted successfully" else "Some items could not be deleted")
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") } }
         )
     }
 }
 
+private fun toggleSelection(selected: MutableList<Uri>, uri: Uri) {
+    if (uri in selected) selected.remove(uri) else selected.add(uri)
+}
+
+private fun isDescendant(destination: DocumentFile, source: DocumentFile): Boolean {
+    var parent = destination.parentFile
+    while (parent != null) {
+        if (parent.uri == source.uri) return true
+        parent = parent.parentFile
+    }
+    return false
+}
+
+private fun copyDocument(source: DocumentFile, destination: DocumentFile, context: android.content.Context) {
+    val name = source.name ?: "Copied item"
+    if (source.isDirectory) {
+        val target = destination.createDirectory(uniqueName(destination, name, true))
+            ?: error("Cannot create destination folder")
+        source.listFiles().forEach { child -> copyDocument(child, target, context) }
+    } else {
+        val mime = context.contentResolver.getType(source.uri) ?: "application/octet-stream"
+        val target = destination.createFile(mime, uniqueName(destination, name, false))
+            ?: error("Cannot create destination file")
+        val input = context.contentResolver.openInputStream(source.uri) ?: error("Cannot read source file")
+        val output = context.contentResolver.openOutputStream(target.uri, "w") ?: error("Cannot write destination file")
+        input.use { src -> output.use { dst -> src.copyTo(dst) } }
+    }
+}
+
+private fun uniqueName(destination: DocumentFile, original: String, directory: Boolean): String {
+    if (destination.findFile(original) == null) return original
+    val dot = if (directory) -1 else original.lastIndexOf('.')
+    val base = if (dot > 0) original.substring(0, dot) else original
+    val extension = if (dot > 0) original.substring(dot) else ""
+    var index = 1
+    while (true) {
+        val candidate = "$base (copy $index)$extension"
+        if (destination.findFile(candidate) == null) return candidate
+        index++
+    }
+}
+
 @Composable
-private fun FileListItem(file: DocumentFile, onClick: () -> Unit) {
+private fun FileListItem(file: DocumentFile, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(file.name ?: "Unnamed", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Text(if (file.isDirectory) "Folder" else "${formatSize(file.length())} • ${file.lastModified().takeIf { it > 0 }?.let { DateFormat.getDateInstance().format(Date(it)) } ?: "File"}")
         },
-        leadingContent = {
-            Icon(if (file.isDirectory) Icons.Default.Folder else Icons.Default.Description, null)
-        },
-        modifier = Modifier.clickable(onClick = onClick)
+        leadingContent = { Icon(if (file.isDirectory) Icons.Default.Folder else Icons.Default.Description, null) },
+        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        colors = ListItemDefaults.colors(containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
     )
 }
 
 @Composable
-private fun FileGridItem(file: DocumentFile, onClick: () -> Unit) {
+private fun FileGridItem(file: DocumentFile, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth().height(112.dp).clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+        modifier = Modifier.fillMaxWidth().height(112.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        colors = CardDefaults.cardColors(containerColor =
+            if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)
     ) {
-        Column(
-            Modifier.fillMaxSize().padding(12.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(
-                if (file.isDirectory) Icons.Default.Folder else Icons.Default.Description,
-                null,
-                modifier = Modifier.size(32.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
+        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(if (file.isDirectory) Icons.Default.Folder else Icons.Default.Description, null,
+                modifier = Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(8.dp))
             Text(file.name ?: "Unnamed", maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall)
