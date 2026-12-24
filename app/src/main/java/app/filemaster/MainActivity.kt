@@ -276,6 +276,26 @@ private fun FileMasterScreen(
         scope.launch { snackbar.showSnackbar(message) }
     }
 
+    fun openSection(section: String) {
+        activeSection = section
+        showFavorites = section == "Favorites"
+        showRecent = section == "Recent"
+        search = ""
+        selected.clear()
+        if (section == "Browse") {
+            folderStack.clear()
+            rootUri?.let { DocumentFile.fromTreeUri(context, it) }?.let(folderStack::add)
+        }
+    }
+
+    fun launchMedia(items: List<DocumentFile>, index: Int, video: Boolean) {
+        if (items.isEmpty()) return
+        mediaQueue = items
+        mediaIndex = index.coerceIn(0, items.lastIndex)
+        mediaIsVideo = video
+        showMediaPlayer = true
+    }
+
     fun openOrPreview(file: DocumentFile) {
         val mime = runCatching { context.contentResolver.getType(file.uri).orEmpty() }.getOrDefault("")
         val name = file.name.orEmpty()
