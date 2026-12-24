@@ -577,14 +577,14 @@ private fun FileMasterScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        gridItems(listOf("Main Storage", "Images", "Videos", "Music", "Documents", "New File", "PDF Creator", "Recent", "Favorites", "Recycle Bin")) { shortcut ->
+                        gridItems(listOf("Main Storage", "Image Viewer", "Video Player", "Music Player", "Documents", "File Creator", "PDF Creator", "Recent", "Favorites", "Recycle Bin")) { shortcut ->
                             val icon = when (shortcut) {
                                 "Main Storage" -> Icons.Default.FolderOpen
-                                "Images" -> Icons.Default.ImageIcon
-                                "Videos" -> Icons.Default.VideoLibrary
-                                "Music" -> Icons.Default.MusicNote
+                                "Image Viewer" -> Icons.Default.ImageIcon
+                                "Video Player" -> Icons.Default.VideoLibrary
+                                "Music Player" -> Icons.Default.MusicNote
                                 "Documents" -> Icons.Default.Description
-                                "New File" -> Icons.Default.Create
+                                "File Creator" -> Icons.Default.Create
                                 "PDF Creator" -> Icons.Default.PictureAsPdf
                                 "Recent" -> Icons.Default.History
                                 "Favorites" -> Icons.Default.Star
@@ -592,11 +592,11 @@ private fun FileMasterScreen(
                             }
                             val hint = when (shortcut) {
                                 "Main Storage" -> "All folders and files"
-                                "Images" -> "Photos and pictures"
-                                "Videos" -> "Play video files"
-                                "Music" -> "Play audio files"
+                                "Image Viewer" -> "Photos and pictures"
+                                "Video Player" -> "Play video files"
+                                "Music Player" -> "Play audio files"
                                 "Documents" -> "PDF and documents"
-                                "New File" -> "Create a text file"
+                                "File Creator" -> "Create a text file"
                                 "PDF Creator" -> "Make a PDF document"
                                 "Recent" -> "Opened files"
                                 "Favorites" -> "Saved files"
@@ -606,8 +606,11 @@ private fun FileMasterScreen(
                                 modifier = Modifier.fillMaxWidth().height(104.dp).clickable {
                                     when (shortcut) {
                                         "Main Storage" -> openSection("Browse")
-                                        "Images", "Videos", "Music", "Documents" -> openSection(shortcut)
-                                        "New File" -> { newFileName = "New file.txt"; newFileContent = ""; showCreateFileDialog = true }
+                                        "Image Viewer" -> openSection("Images")
+                                        "Video Player" -> openSection("Videos")
+                                        "Music Player" -> openSection("Music")
+                                        "Documents" -> openSection("Documents")
+                                        "File Creator" -> { newFileName = "New file.txt"; newFileContent = ""; showCreateFileDialog = true }
                                         "PDF Creator" -> { pdfFileName = "Document.pdf"; pdfTitle = ""; pdfBody = ""; showCreatePdfDialog = true }
                                         "Recent" -> openSection("Recent")
                                         "Favorites" -> openSection("Favorites")
