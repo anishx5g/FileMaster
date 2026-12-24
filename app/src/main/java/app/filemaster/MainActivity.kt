@@ -45,6 +45,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 class MainActivity : ComponentActivity() {
     private var selectedTree by mutableStateOf<Uri?>(null)
@@ -105,6 +108,8 @@ private fun FileMasterScreen(
     var showNewFolder by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showZipDialog by remember { mutableStateOf(false) }
+    var archiveName by remember { mutableStateOf("Archive") }
     var folderName by remember { mutableStateOf("") }
     var renameValue by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
@@ -201,6 +206,30 @@ private fun FileMasterScreen(
                             selected.clear()
                             notify("Ready to move")
                         }) { Icon(Icons.Default.ContentCut, "Cut") }
+                        if (!isTrashFolder) {
+                            TextButton(onClick = {
+                                archiveName = "Archive"
+                                showZipDialog = true
+                            }) { Text("Create ZIP") }
+                        }
+                        if (selectedFiles.size == 1 &&
+                            selectedFiles.firstOrNull()?.name?.endsWith(".zip", ignoreCase = true) == true) {
+                            TextButton(onClick = {
+                                val archive = selectedFiles.first()
+                                val destination = currentFolder
+                                if (destination == null) {
+                                    notify("Choose a destination folder first")
+                                } else {
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            runCatching { extractZipArchive(archive, destination, context) }
+                                        }
+                                        refresh()
+                                        notify(if (result.isSuccess) "ZIP extracted" else "Extraction failed; check archive and storage")
+                                    }
+                                }
+                            }) { Text("Extract") }
+                        }
                         IconButton(
                             enabled = selectedFiles.size == 1,
                             onClick = {
@@ -409,6 +438,147 @@ private fun FileMasterScreen(
             },
             dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") } }
         )
+    }
+                        IconButton(onClick = {
+                            clipboard = selectedFiles
+                            clipboardIsCut = true
+                            selected.clear()
+                            notify("Ready to move")
+                        }) { Icon(Icons.Default.ContentCut, "Cut") }
+                        if (!isTrashFolder) {
+                            TextButton(onClick = {
+                                archiveName = "Archive"
+                                showZipDialog = true
+                            }) { Text("Create ZIP") }
+                        }
+                        if (selectedFiles.size == 1 &&
+                            selectedFiles.firstOrNull()?.name?.endsWith(".zip", ignoreCase = true) == true) {
+                            TextButton(onClick = {
+                                val archive = selectedFiles.first()
+                                val destination = currentFolder
+                                if (destination == null) {
+                                    notify("Choose a destination folder first")
+                                } else {
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            runCatching { extractZipArchive(archive, destination, context) }
+                                        }
+                                        refresh()
+                                        notify(if (result.isSuccess) "ZIP extracted" else "Extraction failed; check archive and storage")
+                                    }
+                                }
+                            }) { Text("Extract") }
+                        }
+}
+
+
+private fun createZipArchive(
+    files: List<DocumentFile>,
+    destination: DocumentFile,
+    requestedName: String,
+    context: android.content.Context
+) {
+    require(files.isNotEmpty()) { "No files selected" }
+    val fileName = if (requestedName.endsWith(".zip", ignoreCase = true)) requestedName else "$requestedName.zip"
+    require(!fileName.contains("/") && !fileName.contains("\\\\")) { "Invalid archive name" }
+    val archive = destination.createFile("application/zip", uniqueName(destination, fileName, false))
+        ?: error("Cannot create ZIP file")
+    try {
+        val output = context.contentResolver.openOutputStream(archive.uri)
+            ?: error("Cannot open ZIP output")
+        ZipOutputStream(output).use { zip ->
+            files.forEach { file ->
+                addDocumentToZip(file, file.name ?: "item", zip, context)
+            }
+        }
+    } catch (error: Exception) {
+        archive.delete()
+        throw error
+    }
+}
+
+private fun addDocumentToZip(
+    file: DocumentFile,
+    entryName: String,
+    zip: ZipOutputStream,
+    context: android.content.Context
+) {
+    val safeName = entryName.replace("\\\\", "/").trimStart('/')
+    require(safeName.isNotBlank() && safeName.split('/').none { it == ".." }) { "Unsafe archive path" }
+    if (file.isDirectory) {
+        zip.putNextEntry(ZipEntry("$safeName/"))
+        zip.closeEntry()
+        file.listFiles().forEach { child ->
+            addDocumentToZip(child, "$safeName/${child.name ?: "item"}", zip, context)
+        }
+    } else {
+        zip.putNextEntry(ZipEntry(safeName))
+        val input = context.contentResolver.openInputStream(file.uri)
+            ?: error("Cannot read ${file.name}")
+        input.use { it.copyTo(zip) }
+        zip.closeEntry()
+    }
+}
+
+private fun extractZipArchive(
+    archive: DocumentFile,
+    destination: DocumentFile,
+    context: android.content.Context
+) {
+    val input = context.contentResolver.openInputStream(archive.uri)
+        ?: error("Cannot read ZIP archive")
+    ZipInputStream(input).use { zip ->
+        var expandedBytes = 0L
+        var entry = zip.nextEntry
+        while (entry != null) {
+            val normalized = entry.name.replace('\\\\', '/')
+            val segments = normalized.split('/').filter { it.isNotBlank() && it != "." }
+            if (normalized.startsWith("/") || segments.isEmpty() || segments.any { it == ".." || it.contains(':') }) {
+                zip.closeEntry()
+                entry = zip.nextEntry
+                continue
+            }
+            var parent = destination
+            for (segment in segments.dropLast(1)) {
+                val existing = parent.findFile(segment)
+                parent = when {
+                    existing == null -> parent.createDirectory(segment) ?: error("Cannot create folder")
+                    existing.isDirectory -> existing
+                    else -> error("A file blocks an extracted folder")
+                }
+            }
+            val leaf = segments.last()
+            if (entry.isDirectory || normalized.endsWith("/")) {
+                val existing = parent.findFile(leaf)
+                if (existing == null) parent.createDirectory(leaf) ?: error("Cannot create folder")
+                else if (!existing.isDirectory) error("A file blocks an extracted folder")
+            } else {
+                val outputName = uniqueName(parent, leaf, false)
+                val output = parent.createFile("application/octet-stream", outputName)
+                    ?: error("Cannot create extracted file")
+                try {
+                    val stream = context.contentResolver.openOutputStream(output.uri)
+                        ?: error("Cannot open extracted file")
+                    stream.use { out ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        while (true) {
+                            val count = zip.read(buffer)
+                            if (count < 0) break
+                            expandedBytes += count
+                            if (expandedBytes > 2L * 1024L * 1024L * 1024L) {
+                                error("Archive expands beyond the 2 GB safety limit")
+                            }
+                            out.write(buffer, 0, count)
+                        }
+                    }
+                } catch (error: Exception) {
+                    output.delete()
+                    throw error
+                }
+            }
+            zip.closeEntry()
+            entry = zip.nextEntry
+        }
     }
 }
 
