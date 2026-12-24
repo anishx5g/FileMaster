@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -42,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
@@ -126,6 +129,11 @@ private fun FileMasterScreen(
     var renameValue by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     var gridMode by remember { mutableStateOf(false) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var sortMode by remember { mutableStateOf("Name") }
+    var ascending by remember { mutableStateOf(true) }
+    var recursiveSearch by remember { mutableStateOf(false) }
+    var recursiveResults by remember { mutableStateOf<List<DocumentFile>>(emptyList()) }
     var clipboard by remember { mutableStateOf<List<DocumentFile>>(emptyList()) }
     var clipboardIsCut by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<Uri>() }
@@ -147,11 +155,32 @@ private fun FileMasterScreen(
             ?.sortedWith(compareBy<DocumentFile> { !it.isDirectory }.thenBy { it.name.orEmpty().lowercase() })
             ?: emptyList()
     }
-    val visibleEntries = remember(allEntries, search) {
+    val directSearchResults = remember(allEntries, search) {
         if (search.isBlank()) allEntries
         else allEntries.filter { it.name.orEmpty().contains(search.trim(), ignoreCase = true) }
     }
-    val selectedFiles = allEntries.filter { it.uri in selected }
+    LaunchedEffect(currentFolder?.uri, search, recursiveSearch, refreshKey) {
+        if (search.isBlank() || !recursiveSearch || currentFolder == null) {
+            recursiveResults = emptyList()
+        } else {
+            val folder = currentFolder
+            val query = search.trim()
+            recursiveResults = withContext(Dispatchers.IO) {
+                searchDocuments(folder, query)
+            }
+        }
+    }
+    val unsortedEntries = if (search.isNotBlank() && recursiveSearch) recursiveResults else directSearchResults
+    val visibleEntries = remember(unsortedEntries, sortMode, ascending) {
+        val sorted = when (sortMode) {
+            "Date" -> unsortedEntries.sortedBy { it.lastModified() }
+            "Size" -> unsortedEntries.sortedBy { if (it.isDirectory) Long.MAX_VALUE else it.length() }
+            "Type" -> unsortedEntries.sortedBy { if (it.isDirectory) "folder" else it.type.orEmpty() }
+            else -> unsortedEntries.sortedBy { it.name.orEmpty().lowercase() }
+        }
+        if (ascending) sorted else sorted.asReversed()
+    }
+    val selectedFiles = visibleEntries.filter { it.uri in selected }
 
     fun notify(message: String) {
         scope.launch { snackbar.showSnackbar(message) }
@@ -260,6 +289,23 @@ private fun FileMasterScreen(
                         IconButton(onClick = { gridMode = !gridMode }) {
                             Icon(if (gridMode) Icons.Default.ViewList else Icons.Default.GridView, "Change view")
                         }
+                        Box {
+                            IconButton(onClick = { sortMenu = true }) {
+                                Icon(Icons.Default.Sort, "Sort files")
+                            }
+                            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                listOf("Name", "Date", "Size", "Type").forEach { mode ->
+                                    DropdownMenuItem(
+                                        text = { Text(if (sortMode == mode) "✓ $mode" else mode) },
+                                        onClick = { sortMode = mode; sortMenu = false }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(if (ascending) "Ascending" else "Descending") },
+                                    onClick = { ascending = !ascending; sortMenu = false }
+                                )
+                            }
+                        }
                         TextButton(onClick = {
                             val root = folderStack.firstOrNull()
                             if (root == null) {
@@ -346,12 +392,16 @@ private fun FileMasterScreen(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     leadingIcon = { Icon(Icons.Default.Search, null) },
-                    placeholder = { Text("Search in this folder") }
+                    placeholder = { Text(if (recursiveSearch) "Search in folders and subfolders" else "Search in this folder") }
                 )
-                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = recursiveSearch, onCheckedChange = { recursiveSearch = it })
+                    Text("Include subfolders", style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(4.dp))
                 Text(currentFolder?.name ?: "Selected folder", style = MaterialTheme.typography.titleSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${visibleEntries.size} items", style = MaterialTheme.typography.labelMedium,
+                Text("${visibleEntries.size} items • Sorted by $sortMode", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
 
@@ -638,6 +688,27 @@ private fun extractZipArchive(
             entry = zip.nextEntry
         }
     }
+}
+
+private fun searchDocuments(root: DocumentFile, query: String): List<DocumentFile> {
+    val results = mutableListOf<DocumentFile>()
+    val pending = ArrayDeque<DocumentFile>()
+    pending.add(root)
+    var visited = 0
+    while (pending.isNotEmpty() && visited < 10000 && results.size < 1000) {
+        val folder = pending.removeFirst()
+        val children = try { folder.listFiles().toList() } catch (_: Exception) { emptyList() }
+        for (child in children) {
+            visited++
+            val name = child.name.orEmpty()
+            if (name.contains(query, ignoreCase = true)) results.add(child)
+            if (child.isDirectory && name != ".FileMaster_Trash" && visited < 10000) {
+                pending.add(child)
+            }
+            if (visited >= 10000 || results.size >= 1000) break
+        }
+    }
+    return results
 }
 
 private data class StorageSummary(
