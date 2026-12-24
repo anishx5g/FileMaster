@@ -3,6 +3,7 @@ package app.filemaster
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -16,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -39,6 +41,12 @@ import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Create
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -46,13 +54,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 import java.util.zip.ZipEntry
@@ -126,6 +142,20 @@ private fun FileMasterScreen(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var showNewFolder by remember { mutableStateOf(false) }
+    var activeSection by remember { mutableStateOf("Home") }
+    var categoryEntries by remember { mutableStateOf<List<DocumentFile>>(emptyList()) }
+    var dashboardSummary by remember { mutableStateOf<StorageSummary?>(null) }
+    var showCreateFileDialog by remember { mutableStateOf(false) }
+    var showCreatePdfDialog by remember { mutableStateOf(false) }
+    var newFileName by remember { mutableStateOf("New file.txt") }
+    var newFileContent by remember { mutableStateOf("") }
+    var pdfFileName by remember { mutableStateOf("Document.pdf") }
+    var pdfTitle by remember { mutableStateOf("") }
+    var pdfBody by remember { mutableStateOf("") }
+    var mediaQueue by remember { mutableStateOf<List<DocumentFile>>(emptyList()) }
+    var mediaIndex by remember { mutableIntStateOf(0) }
+    var mediaIsVideo by remember { mutableStateOf(false) }
+    var showMediaPlayer by remember { mutableStateOf(false) }
     var previewFile by remember { mutableStateOf<DocumentFile?>(null) }
     var previewText by remember { mutableStateOf("") }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -167,6 +197,25 @@ private fun FileMasterScreen(
         showFavorites = false
     }
 
+    LaunchedEffect(rootUri, activeSection, refreshKey) {
+        if (activeSection in setOf("Images", "Videos", "Music", "Documents")) {
+            val root = rootUri?.let { DocumentFile.fromTreeUri(context, it) }
+            categoryEntries = if (root == null) emptyList() else withContext(Dispatchers.IO) {
+                findCategoryDocuments(root, activeSection)
+            }
+        } else {
+            categoryEntries = emptyList()
+        }
+    }
+    LaunchedEffect(rootUri, refreshKey, activeSection) {
+        if (activeSection == "Home") {
+            val root = rootUri?.let { DocumentFile.fromTreeUri(context, it) }
+            dashboardSummary = if (root == null) null else withContext(Dispatchers.IO) {
+                runCatching { calculateStorage(root) }.getOrNull()
+            }
+        }
+    }
+
     val currentFolder = folderStack.lastOrNull()
     val trashFolder = remember(rootUri, refreshKey) { rootUri?.let { DocumentFile.fromTreeUri(context, it)?.findFile(".FileMaster_Trash") } }
     val isTrashFolder = currentFolder?.name == ".FileMaster_Trash"
@@ -202,6 +251,7 @@ private fun FileMasterScreen(
             .toList()
     }
     val unsortedEntries = when {
+        activeSection in setOf("Images", "Videos", "Music", "Documents") -> categoryEntries.filter { search.isBlank() || it.name.orEmpty().contains(search, true) }
         showRecent -> recentEntries.filter { search.isBlank() || it.name.orEmpty().contains(search, true) }
         showFavorites -> favoriteEntries
         search.isNotBlank() && recursiveSearch -> recursiveResults
@@ -223,6 +273,12 @@ private fun FileMasterScreen(
     }
 
     fun openOrPreview(file: DocumentFile) {
+        val mime = runCatching { context.contentResolver.getType(file.uri).orEmpty() }.getOrDefault("")
+        val extension = file.name.orEmpty().substringAfterLast(".", "").lowercase()
+        val videoExtensions = setOf("mp4", "mkv", "webm", "3gp", "avi", "mov", "m4v", "ts")
+        val audioExtensions = setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr")
+        if (mime.startsWith("video/") || extension in videoExtensions) { launchMedia(listOf(file), 0, true); return }
+        if (mime.startsWith("audio/") || extension in audioExtensions) { launchMedia(listOf(file), 0, false); return }
         val mime = runCatching { context.contentResolver.getType(file.uri).orEmpty() }.getOrDefault("")
         val name = file.name.orEmpty()
         val extension = name.substringAfterLast('.', "").lowercase()
@@ -252,10 +308,15 @@ private fun FileMasterScreen(
         onRefresh()
     }
 
-    BackHandler(enabled = selected.isNotEmpty() || folderStack.size > 1) {
+    BackHandler(enabled = selected.isNotEmpty() || folderStack.size > 1 || activeSection != "Home") {
         if (selected.isNotEmpty()) selected.clear()
-        else {
+        else if (folderStack.size > 1) {
             folderStack.removeAt(folderStack.lastIndex)
+            search = ""
+        } else {
+            activeSection = "Home"
+            showFavorites = false
+            showRecent = false
             search = ""
         }
     }
@@ -268,9 +329,10 @@ private fun FileMasterScreen(
                 navigationIcon = {
                     if (selected.isNotEmpty()) {
                         IconButton(onClick = { selected.clear() }) { Icon(Icons.Default.ArrowBack, "Clear selection") }
-                    } else if (folderStack.size > 1) {
+                    } else if (folderStack.size > 1 || activeSection != "Home") {
                         IconButton(onClick = {
-                            folderStack.removeAt(folderStack.lastIndex)
+                            if (folderStack.size > 1) folderStack.removeAt(folderStack.lastIndex)
+                            else { activeSection = "Home"; showFavorites = false; showRecent = false }
                             search = ""
                         }) { Icon(Icons.Default.ArrowBack, "Back") }
                     }
