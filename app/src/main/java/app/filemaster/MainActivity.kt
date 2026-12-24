@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -142,6 +141,7 @@ private fun FileMasterScreen(
         }
     }
     var showFavorites by remember { mutableStateOf(false) }
+    var showRecent by remember { mutableStateOf(false) }
     var clipboard by remember { mutableStateOf<List<DocumentFile>>(emptyList()) }
     var clipboardIsCut by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<Uri>() }
@@ -182,7 +182,15 @@ private fun FileMasterScreen(
     val favoriteEntries = remember(favorites.toList(), refreshKey) {
         favorites.mapNotNull { uri -> DocumentFile.fromSingleUri(context, uri) }
     }
+    val recentEntries = remember(refreshKey, showRecent) {
+        context.getSharedPreferences("filemaster", android.content.Context.MODE_PRIVATE)
+            .getString("recent_files", "").orEmpty().lineSequence().filter { it.isNotBlank() }
+            .mapNotNull { raw -> runCatching { DocumentFile.fromSingleUri(context, Uri.parse(raw)) }.getOrNull() }
+            .filter { it.exists() }
+            .toList()
+    }
     val unsortedEntries = when {
+        showRecent -> recentEntries.filter { search.isBlank() || it.name.orEmpty().contains(search, true) }
         showFavorites -> favoriteEntries
         search.isNotBlank() && recursiveSearch -> recursiveResults
         else -> directSearchResults
@@ -196,7 +204,7 @@ private fun FileMasterScreen(
         }
         if (ascending) sorted else sorted.asReversed()
     }
-    val selectedFiles = (allEntries + recursiveResults + favoriteEntries).distinctBy { it.uri }.filter { it.uri in selected }
+    val selectedFiles = (allEntries + recursiveResults + favoriteEntries + recentEntries).distinctBy { it.uri }.filter { it.uri in selected }
 
     fun notify(message: String) {
         scope.launch { snackbar.showSnackbar(message) }
@@ -307,9 +315,16 @@ private fun FileMasterScreen(
                     } else {
                         TextButton(onClick = {
                             showFavorites = !showFavorites
+                            showRecent = false
                             selected.clear()
                             search = ""
                         }) { Text(if (showFavorites) "All files" else "Favorites") }
+                        TextButton(onClick = {
+                            showRecent = !showRecent
+                            showFavorites = false
+                            selected.clear()
+                            search = ""
+                        }) { Text(if (showRecent) "All files" else "Recent") }
                         IconButton(onClick = {
                             val trash = trashFolder
                             if (trash != null) { folderStack.add(trash); selected.clear() }
@@ -429,7 +444,7 @@ private fun FileMasterScreen(
                     Text("Include subfolders", style = MaterialTheme.typography.bodySmall)
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(if (showFavorites) "Favorite files" else currentFolder?.name ?: "Selected folder", style = MaterialTheme.typography.titleSmall,
+                Text(when { showFavorites -> "Favorite files"; showRecent -> "Recent files"; else -> currentFolder?.name ?: "Selected folder" }, style = MaterialTheme.typography.titleSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${visibleEntries.size} items • Sorted by $sortMode", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -450,7 +465,7 @@ private fun FileMasterScreen(
                             FileGridItem(file, file.uri in selected, {
                                 if (selected.isNotEmpty()) toggleSelection(selected, file.uri)
                                 else if (file.isDirectory) { folderStack.add(file); showFavorites = false; search = "" }
-                                else onOpenFile(file)
+                                else { recordRecent(context, file); onOpenFile(file) }
                             }, { toggleSelection(selected, file.uri) })
                         }
                     }
@@ -850,4 +865,12 @@ private fun formatSize(bytes: Long): String {
     val mb = kb / 1024.0
     if (mb < 1024) return String.format("%.1f MB", mb)
     return String.format("%.2f GB", mb / 1024.0)
+}
+
+private fun recordRecent(context: android.content.Context, file: DocumentFile) {
+    val prefs = context.getSharedPreferences("filemaster", android.content.Context.MODE_PRIVATE)
+    val recent = prefs.getString("recent_files", "").orEmpty().lineSequence().filter { it.isNotBlank() }
+        .filterNot { it == file.uri.toString() }.toMutableList()
+    recent.add(0, file.uri.toString())
+    prefs.edit().putString("recent_files", recent.take(30).joinToString("\n")).apply()
 }
