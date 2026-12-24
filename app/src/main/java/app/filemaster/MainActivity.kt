@@ -567,7 +567,7 @@ private fun FileMasterScreen(
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
-            if (!hasAllFilesAccess) {
+            if (!hasAllFilesAccess && rootFolder == null) {
                 Spacer(Modifier.height(18.dp))
                 Text("Your files, one place", style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(8.dp))
@@ -592,6 +592,22 @@ private fun FileMasterScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else if (activeSection == "Home") {
                 Column(Modifier.fillMaxSize()) {
+                    if (!hasAllFilesAccess) {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Limited storage access", style = MaterialTheme.typography.titleSmall)
+                                Text("Main Storage currently shows only the folder you selected. Allow All files access to browse shared Internal Storage.", style = MaterialTheme.typography.bodySmall)
+                                Button(onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")))
+                                    }.onFailure {
+                                        runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+                                    }
+                                }) { Text("Allow full storage access") }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
