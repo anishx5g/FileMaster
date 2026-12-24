@@ -1,6 +1,8 @@
 package app.filemaster
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -8,6 +10,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -39,6 +44,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
@@ -119,6 +126,11 @@ private fun FileMasterScreen(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var showNewFolder by remember { mutableStateOf(false) }
+    var previewFile by remember { mutableStateOf<DocumentFile?>(null) }
+    var previewText by remember { mutableStateOf("") }
+    var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var previewLoading by remember { mutableStateOf(false) }
+    var previewError by remember { mutableStateOf<String?>(null) }
     var showRename by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showZipDialog by remember { mutableStateOf(false) }
@@ -208,6 +220,31 @@ private fun FileMasterScreen(
 
     fun notify(message: String) {
         scope.launch { snackbar.showSnackbar(message) }
+    }
+
+    fun openOrPreview(file: DocumentFile) {
+        val mime = runCatching { context.contentResolver.getType(file.uri).orEmpty() }.getOrDefault("")
+        val name = file.name.orEmpty()
+        val extension = name.substringAfterLast('.', "").lowercase()
+        val textExtensions = setOf("txt", "md", "json", "xml", "csv", "log", "kt", "java", "js", "css", "html", "htm", "py", "yaml", "yml", "ini", "properties")
+        val isText = mime.startsWith("text/") || extension in textExtensions || mime in setOf("application/json", "application/xml")
+        val isImage = mime.startsWith("image/") || extension in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
+        if (!isText && !isImage) { onOpenFile(file); return }
+        previewFile = file
+        previewText = ""
+        previewBitmap = null
+        previewError = null
+        previewLoading = true
+        scope.launch {
+            try {
+                if (isText) previewText = withContext(Dispatchers.IO) { readTextPreview(context, file) }
+                else {
+                    previewBitmap = withContext(Dispatchers.IO) { readImagePreview(context, file.uri) }
+                    if (previewBitmap == null) previewError = "This image could not be displayed."
+                }
+            } catch (error: Exception) { previewError = error.message ?: "Preview could not be loaded." }
+            finally { previewLoading = false }
+        }
     }
 
     fun refresh() {
@@ -465,7 +502,7 @@ private fun FileMasterScreen(
                             FileGridItem(file, file.uri in selected, {
                                 if (selected.isNotEmpty()) toggleSelection(selected, file.uri)
                                 else if (file.isDirectory) { folderStack.add(file); showFavorites = false; search = "" }
-                                else { recordRecent(context, file); onOpenFile(file) }
+                                else { recordRecent(context, file); openOrPreview(file) }
                             }, { toggleSelection(selected, file.uri) })
                         }
                     }
@@ -475,7 +512,7 @@ private fun FileMasterScreen(
                             FileListItem(file, file.uri in selected, {
                                 if (selected.isNotEmpty()) toggleSelection(selected, file.uri)
                                 else if (file.isDirectory) { folderStack.add(file); showFavorites = false; search = "" }
-                                else { recordRecent(context, file); onOpenFile(file) }
+                                else { recordRecent(context, file); openOrPreview(file) }
                             }, { toggleSelection(selected, file.uri) })
                             HorizontalDivider()
                         }
@@ -483,6 +520,24 @@ private fun FileMasterScreen(
                 }
             }
         }
+    }
+
+    if (previewFile != null) {
+        AlertDialog(
+            onDismissRequest = { previewFile = null; previewBitmap = null },
+            title = { Text(previewFile?.name ?: "Preview", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                when {
+                    previewLoading -> Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    previewError != null -> Text(previewError!!)
+                    previewBitmap != null -> Image(bitmap = previewBitmap!!.asImageBitmap(), contentDescription = previewFile?.name,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp), contentScale = ContentScale.Fit)
+                    else -> Text(previewText, modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { previewFile = null; previewBitmap = null }) { Text("Close") } }
+        )
     }
 
     if (showNewFolder) {
@@ -865,6 +920,23 @@ private fun formatSize(bytes: Long): String {
     val mb = kb / 1024.0
     if (mb < 1024) return String.format("%.1f MB", mb)
     return String.format("%.2f GB", mb / 1024.0)
+}
+
+private fun readTextPreview(context: android.content.Context, file: DocumentFile): String {
+    require(file.length() <= 1024L * 1024L) { "Text preview is limited to files up to 1 MB." }
+    val input = context.contentResolver.openInputStream(file.uri) ?: error("Cannot open file")
+    return input.bufferedReader(Charsets.UTF_8).use { it.readText() }
+}
+
+private fun readImagePreview(context: android.content.Context, uri: Uri): Bitmap? {
+    val resolver = context.contentResolver
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
+    val options = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+    return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
 }
 
 private fun recordRecent(context: android.content.Context, file: DocumentFile) {
