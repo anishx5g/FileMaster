@@ -1,20 +1,39 @@
 # FileMaster Android
 
-An offline-first Android file manager starter built with Kotlin and Jetpack Compose.
+FileMaster is an offline-first Android file manager built with Kotlin and Jetpack Compose.
 
-## Current milestone
-- Native Android project scaffold
-- Dark theme by default and a theme toggle
-- Android Storage Access Framework folder picker with persisted access
-- Lists items in the selected folder
-- Creates folders in the selected root
-- No INTERNET permission and no app network calls
+## Implemented in the current debug build
 
-## Not yet implemented
-Nested navigation, copy/move/rename/delete, archive creation/extraction, password archives, storage analysis, recycle bin, viewers and app management. This is a development starter, not a finished app.
+- Android Storage Access Framework folder picker with persisted folder access.
+- Remembers the last selected folder and Dark/Light theme.
+- Nested folder navigation with List and Grid views.
+- Search within the current folder.
+- Open files through Android's compatible apps.
+- Create folders, multi-select, copy, cut, paste, and rename.
+- Recycle Bin stored inside the selected root folder; restore items to the selected root or permanently delete them from the bin.
+- Create ZIP archives from selected files/folders.
+- Extract ZIP archives; unsafe absolute and parent-directory paths are skipped, with a 2 GB expanded-data safety limit.
+- Storage Analyzer that counts files, folders, and total bytes (including Recycle Bin contents).
+
+## Current limitations
+
+- Recycle Bin restore returns items to the selected root folder, not their original subfolder.
+- ZIP support only: encrypted ZIP, 7z, and RAR are not implemented yet.
+- Search currently covers only the open folder, not all nested folders.
+- No runtime testing on a physical Android phone has been completed yet. A successful CI build confirms compilation and APK packaging, not every file-provider operation.
+- Android controls folder access through the Storage Access Framework. Protected system folders and other apps' private data are not accessible.
 
 ## Build
-Requires JDK 17 and Android SDK Platform 35. Run `gradle assembleDebug` in an Android Gradle environment. The first CI run is a build verification step; the APK must not be considered available until the pipeline succeeds.
 
-## Android access limits
-File access is controlled by Android's Storage Access Framework. Protected system folders and other apps' private data are not accessible.
+The GitHub Actions workflow builds a debug APK using JDK 17 and Android SDK Platform 35. Open the repository's **Actions** tab, select **Build FileMaster APK**, open a successful run, then download the **FileMaster-debug-APK** artifact.
+
+The debug APK is for testing. Do not treat it as a signed release build.
+
+## Planned next stages
+
+1. Restore files to their original folders and improve partial-operation recovery.
+2. Add sorting, recursive search, favourites, and recent files.
+3. Add text/image/document previews.
+4. Evaluate license-compatible 7z/RAR libraries and password-protected archive support.
+5. Add advanced network/cloud connections only after the offline core is stable.
+6. Complete physical-device testing, accessibility polish, and a release build/signing setup.
