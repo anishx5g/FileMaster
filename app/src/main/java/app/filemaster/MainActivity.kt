@@ -760,7 +760,7 @@ private fun FileMasterScreen(
                                             else -> openOrPreview(file)
                                         }
                                     }
-                                }, { toggleSelection(selected, file.uri) })
+                                }, { toggleSelection(selected, file.uri) }, { toggleSelection(selected, file.uri) })
                             }
                         }
                     } else {
@@ -782,7 +782,7 @@ private fun FileMasterScreen(
                                             else -> openOrPreview(file)
                                         }
                                     }
-                                }, { toggleSelection(selected, file.uri) })
+                                }, { toggleSelection(selected, file.uri) }, { toggleSelection(selected, file.uri) })
                                 HorizontalDivider()
                             }
                         }
@@ -1362,13 +1362,23 @@ private fun uniqueName(destination: DocumentFile, original: String, directory: B
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileListItem(file: DocumentFile, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun FileListItem(
+    file: DocumentFile,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onIconClick: () -> Unit
+) {
     ListItem(
         headlineContent = { Text(file.name ?: "Unnamed", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Text(if (file.isDirectory) "Folder" else "${formatSize(file.length())} • ${file.lastModified().takeIf { it > 0 }?.let { DateFormat.getDateInstance().format(Date(it)) } ?: "File"}")
         },
-        leadingContent = { Icon(if (file.isDirectory) Icons.Default.Folder else Icons.Default.Description, null) },
+        leadingContent = {
+            IconButton(onClick = onIconClick) {
+                Icon(fileTypeIcon(file), if (file.isDirectory) "Select folder" else "Select file")
+            }
+        },
         modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
         colors = ListItemDefaults.colors(containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
     )
@@ -1376,7 +1386,13 @@ private fun FileListItem(file: DocumentFile, selected: Boolean, onClick: () -> U
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileGridItem(file: DocumentFile, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun FileGridItem(
+    file: DocumentFile,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onIconClick: () -> Unit
+) {
     Card(
         modifier = Modifier.fillMaxWidth().height(112.dp)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
@@ -1385,12 +1401,26 @@ private fun FileGridItem(file: DocumentFile, selected: Boolean, onClick: () -> U
     ) {
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(if (file.isDirectory) Icons.Default.Folder else Icons.Default.Description, null,
-                modifier = Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(fileTypeIcon(file), if (file.isDirectory) "Select folder" else "Select file",
+                modifier = Modifier.size(32.dp).clickable(onClick = onIconClick),
+                tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(8.dp))
             Text(file.name ?: "Unnamed", maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+private fun fileTypeIcon(file: DocumentFile): androidx.compose.ui.graphics.vector.ImageVector {
+    if (file.isDirectory) return Icons.Default.Folder
+    return when (file.name.orEmpty().substringAfterLast(".", "").lowercase()) {
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif" -> ImageIcon
+        "mp4", "mkv", "webm", "3gp", "avi", "mov", "m4v", "ts" -> VideoLibrary
+        "mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "amr", "mid", "midi" -> MusicNote
+        "pdf" -> PictureAsPdf
+        "zip", "7z", "rar", "tar", "gz", "bz2", "xz" -> FolderOpen
+        "txt", "md", "json", "xml", "csv", "log", "kt", "java", "js", "css", "html", "htm", "py", "yaml", "yml", "ini", "properties" -> Create
+        else -> Description
     }
 }
 
