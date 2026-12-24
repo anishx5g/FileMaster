@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "app.filemaster"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "app.filemaster"
         minSdk = 26
