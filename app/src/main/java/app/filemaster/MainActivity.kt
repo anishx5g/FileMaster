@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.core.content.FileProvider
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -128,8 +129,11 @@ class MainActivity : ComponentActivity() {
                     onOpenFile = { file ->
                         try {
                             val mime = contentResolver.getType(file.uri) ?: "*/*"
+                            val shareUri = if (file.uri.scheme == "file") {
+                                FileProvider.getUriForFile(this, "$packageName.fileprovider", File(file.uri.path ?: error("File path unavailable")))
+                            } else file.uri
                             startActivity(Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(file.uri, mime)
+                                setDataAndType(shareUri, mime)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             })
                         } catch (_: Exception) { }
