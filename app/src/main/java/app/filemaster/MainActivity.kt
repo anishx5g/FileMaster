@@ -62,21 +62,31 @@ class MainActivity : ComponentActivity() {
                 )
             } catch (_: SecurityException) { }
             selectedTree = uri
+            getSharedPreferences("filemaster", MODE_PRIVATE).edit()
+                .putString("selected_tree", uri.toString()).apply()
             refreshKey++
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        selectedTree = getSharedPreferences("filemaster", MODE_PRIVATE)
+            .getString("selected_tree", null)?.let(Uri::parse)
         setContent {
-            var dark by remember { mutableStateOf(true) }
+            var dark by remember {
+                mutableStateOf(getSharedPreferences("filemaster", MODE_PRIVATE).getBoolean("dark_theme", true))
+            }
             MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
                 FileMasterScreen(
                     rootUri = selectedTree,
                     refreshKey = refreshKey,
                     onPickFolder = { folderPicker.launch(null) },
                     onRefresh = { refreshKey++ },
-                    onToggleTheme = { dark = !dark },
+                    onToggleTheme = {
+                        dark = !dark
+                        getSharedPreferences("filemaster", MODE_PRIVATE).edit()
+                            .putBoolean("dark_theme", dark).apply()
+                    },
                     onOpenFile = { file ->
                         try {
                             val mime = contentResolver.getType(file.uri) ?: "*/*"
@@ -110,6 +120,8 @@ private fun FileMasterScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showZipDialog by remember { mutableStateOf(false) }
     var archiveName by remember { mutableStateOf("Archive") }
+    var showStorageDialog by remember { mutableStateOf(false) }
+    var storageSummary by remember { mutableStateOf<StorageSummary?>(null) }
     var folderName by remember { mutableStateOf("") }
     var renameValue by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
@@ -248,6 +260,24 @@ private fun FileMasterScreen(
                         IconButton(onClick = { gridMode = !gridMode }) {
                             Icon(if (gridMode) Icons.Default.ViewList else Icons.Default.GridView, "Change view")
                         }
+                        TextButton(onClick = {
+                            val root = folderStack.firstOrNull()
+                            if (root == null) {
+                                notify("Choose a folder first")
+                            } else {
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching { calculateStorage(root) }
+                                    }
+                                    result.onSuccess {
+                                        storageSummary = it
+                                        showStorageDialog = true
+                                    }.onFailure {
+                                        notify("Storage analysis failed; check folder access")
+                                    }
+                                }
+                            }
+                        }) { Text("Storage") }
                         TextButton(onClick = onToggleTheme) { Text("Theme") }
                     }
                 }
@@ -439,36 +469,64 @@ private fun FileMasterScreen(
             dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") } }
         )
     }
-                        IconButton(onClick = {
-                            clipboard = selectedFiles
-                            clipboardIsCut = true
-                            selected.clear()
-                            notify("Ready to move")
-                        }) { Icon(Icons.Default.ContentCut, "Cut") }
-                        if (!isTrashFolder) {
-                            TextButton(onClick = {
-                                archiveName = "Archive"
-                                showZipDialog = true
-                            }) { Text("Create ZIP") }
+
+
+    if (showStorageDialog) {
+        val stats = storageSummary
+        AlertDialog(
+            onDismissRequest = { showStorageDialog = false },
+            title = { Text("Storage analysis") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Files: ${stats?.files ?: 0}")
+                    Text("Folders: ${stats?.folders ?: 0}")
+                    Text("Total size: ${formatSize(stats?.bytes ?: 0L)}")
+                    Text("Includes items in the Recycle Bin.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStorageDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showZipDialog) {
+        AlertDialog(
+            onDismissRequest = { showZipDialog = false },
+            title = { Text("Create ZIP archive") },
+            text = {
+                OutlinedTextField(
+                    value = archiveName,
+                    onValueChange = { archiveName = it },
+                    label = { Text("Archive name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val name = archiveName.trim()
+                    val items = selectedFiles.toList()
+                    val destination = currentFolder
+                    if (name.isBlank() || items.isEmpty() || destination == null) {
+                        notify("Enter a name and select files")
+                        showZipDialog = false
+                    } else {
+                        showZipDialog = false
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { createZipArchive(items, destination, name, context) }
+                            }
+                            refresh()
+                            notify(if (result.isSuccess) "ZIP archive created" else "Could not create ZIP archive")
                         }
-                        if (selectedFiles.size == 1 &&
-                            selectedFiles.firstOrNull()?.name?.endsWith(".zip", ignoreCase = true) == true) {
-                            TextButton(onClick = {
-                                val archive = selectedFiles.first()
-                                val destination = currentFolder
-                                if (destination == null) {
-                                    notify("Choose a destination folder first")
-                                } else {
-                                    scope.launch {
-                                        val result = withContext(Dispatchers.IO) {
-                                            runCatching { extractZipArchive(archive, destination, context) }
-                                        }
-                                        refresh()
-                                        notify(if (result.isSuccess) "ZIP extracted" else "Extraction failed; check archive and storage")
-                                    }
-                                }
-                            }) { Text("Extract") }
-                        }
+                    }
+                }) { Text("Create") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showZipDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 
@@ -580,6 +638,32 @@ private fun extractZipArchive(
             entry = zip.nextEntry
         }
     }
+}
+
+private data class StorageSummary(
+    val files: Int,
+    val folders: Int,
+    val bytes: Long
+)
+
+private fun calculateStorage(root: DocumentFile): StorageSummary {
+    val pending = mutableListOf(root)
+    var fileCount = 0
+    var folderCount = 0
+    var totalBytes = 0L
+    while (pending.isNotEmpty()) {
+        val folder = pending.removeAt(pending.lastIndex)
+        folder.listFiles().forEach { child ->
+            if (child.isDirectory) {
+                folderCount++
+                pending.add(child)
+            } else {
+                fileCount++
+                totalBytes += child.length().coerceAtLeast(0L)
+            }
+        }
+    }
+    return StorageSummary(fileCount, folderCount, totalBytes)
 }
 
 private fun toggleSelection(selected: MutableList<Uri>, uri: Uri) {
