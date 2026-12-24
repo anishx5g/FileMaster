@@ -480,7 +480,7 @@ private fun createZipArchive(
 ) {
     require(files.isNotEmpty()) { "No files selected" }
     val fileName = if (requestedName.endsWith(".zip", ignoreCase = true)) requestedName else "$requestedName.zip"
-    require(!fileName.contains("/") && !fileName.contains("\\\\")) { "Invalid archive name" }
+    require(!fileName.contains("/") && !fileName.contains("\\")) { "Invalid archive name" }
     val archive = destination.createFile("application/zip", uniqueName(destination, fileName, false))
         ?: error("Cannot create ZIP file")
     try {
@@ -503,7 +503,7 @@ private fun addDocumentToZip(
     zip: ZipOutputStream,
     context: android.content.Context
 ) {
-    val safeName = entryName.replace("\\\\", "/").trimStart('/')
+    val safeName = entryName.replace("\\", "/").trimStart('/')
     require(safeName.isNotBlank() && safeName.split('/').none { it == ".." }) { "Unsafe archive path" }
     if (file.isDirectory) {
         zip.putNextEntry(ZipEntry("$safeName/"))
@@ -531,7 +531,7 @@ private fun extractZipArchive(
         var expandedBytes = 0L
         var entry = zip.nextEntry
         while (entry != null) {
-            val normalized = entry.name.replace('\\\\', '/')
+            val normalized = entry.name.replace('\\', '/')
             val segments = normalized.split('/').filter { it.isNotBlank() && it != "." }
             if (normalized.startsWith("/") || segments.isEmpty() || segments.any { it == ".." || it.contains(':') }) {
                 zip.closeEntry()
