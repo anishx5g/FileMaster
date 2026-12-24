@@ -40,7 +40,7 @@ import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
-import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Image as ImageIcon
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -580,7 +580,7 @@ private fun FileMasterScreen(
                         gridItems(listOf("Main Storage", "Images", "Videos", "Music", "Documents", "New File", "PDF Creator", "Recent", "Favorites", "Recycle Bin")) { shortcut ->
                             val icon = when (shortcut) {
                                 "Main Storage" -> Icons.Default.FolderOpen
-                                "Images" -> Icons.Default.Image
+                                "Images" -> Icons.Default.ImageIcon
                                 "Videos" -> Icons.Default.VideoLibrary
                                 "Music" -> Icons.Default.MusicNote
                                 "Documents" -> Icons.Default.Description
