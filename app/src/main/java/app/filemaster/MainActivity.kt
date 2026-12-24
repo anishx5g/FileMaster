@@ -255,9 +255,9 @@ private fun FileMasterScreen(
             .toList()
     }
     val unsortedEntries = when {
-        activeSection in setOf("Images", "Videos", "Music", "Documents") -> categoryEntries.filter { search.isBlank() || it.name.orEmpty().contains(search, true) }
         showRecent -> recentEntries.filter { search.isBlank() || it.name.orEmpty().contains(search, true) }
         showFavorites -> favoriteEntries
+        activeSection in setOf("Images", "Videos", "Music", "Documents") -> categoryEntries.filter { search.isBlank() || it.name.orEmpty().contains(search, true) }
         search.isNotBlank() && recursiveSearch -> recursiveResults
         else -> directSearchResults
     }
@@ -270,7 +270,7 @@ private fun FileMasterScreen(
         }
         if (ascending) sorted else sorted.asReversed()
     }
-    val selectedFiles = (allEntries + recursiveResults + favoriteEntries + recentEntries).distinctBy { it.uri }.filter { it.uri in selected }
+    val selectedFiles = (allEntries + categoryEntries + recursiveResults + favoriteEntries + recentEntries).distinctBy { it.uri }.filter { it.uri in selected }
 
     fun notify(message: String) {
         scope.launch { snackbar.showSnackbar(message) }
@@ -431,8 +431,16 @@ private fun FileMasterScreen(
                         }) { Text(if (showRecent) "All files" else "Recent") }
                         IconButton(onClick = {
                             val trash = trashFolder
-                            if (trash != null) { folderStack.add(trash); selected.clear() }
-                            else notify("Recycle Bin is empty")
+                            if (trash != null) {
+                                folderStack.clear()
+                                rootUri?.let { DocumentFile.fromTreeUri(context, it) }?.let(folderStack::add)
+                                folderStack.add(trash)
+                                activeSection = "Browse"
+                                showFavorites = false
+                                showRecent = false
+                                selected.clear()
+                                search = ""
+                            } else notify("Recycle Bin is empty")
                         }) { Icon(Icons.Default.RestoreFromTrash, "Recycle Bin") }
                         IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, "Refresh") }
                         IconButton(onClick = { gridMode = !gridMode }) {
@@ -932,7 +940,7 @@ private fun FileMasterScreen(
                             Spacer(Modifier.height(16.dp))
                             Text("PLAY QUEUE", modifier = Modifier.align(Alignment.Start),
                                 style = MaterialTheme.typography.labelLarge)
-                            mediaQueue.forEachIndexed { index, item ->
+                            mediaQueue.take(40).forEachIndexed { index, item ->
                                 ListItem(
                                     headlineContent = { Text(item.name ?: "Audio file", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     leadingContent = { Icon(Icons.Default.MusicNote, null) },
