@@ -180,7 +180,7 @@ private fun FileMasterScreen(
         }
         if (ascending) sorted else sorted.asReversed()
     }
-    val selectedFiles = visibleEntries.filter { it.uri in selected }
+    val selectedFiles = (allEntries + recursiveResults).distinctBy { it.uri }.filter { it.uri in selected }
 
     fun notify(message: String) {
         scope.launch { snackbar.showSnackbar(message) }
