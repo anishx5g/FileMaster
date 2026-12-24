@@ -6,6 +6,9 @@ import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -96,6 +99,11 @@ class MainActivity : ComponentActivity() {
                 .putString("selected_tree", uri.toString()).apply()
             refreshKey++
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshKey++
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -191,11 +199,16 @@ private fun FileMasterScreen(
     var clipboard by remember { mutableStateOf<List<DocumentFile>>(emptyList()) }
     var clipboardIsCut by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<Uri>() }
-    val folderStack = remember(rootUri) { mutableStateListOf<DocumentFile>() }
+    val hasAllFilesAccess = remember(refreshKey) { Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager() }
+    val rootFolder = remember(rootUri, hasAllFilesAccess) {
+        if (hasAllFilesAccess) DocumentFile.fromFile(Environment.getExternalStorageDirectory())
+        else rootUri?.let { DocumentFile.fromTreeUri(context, it) }
+    }
+    val folderStack = remember(rootFolder?.uri) { mutableStateListOf<DocumentFile>() }
 
-    LaunchedEffect(rootUri) {
+    LaunchedEffect(rootFolder?.uri) {
         folderStack.clear()
-        rootUri?.let { DocumentFile.fromTreeUri(context, it) }?.let(folderStack::add)
+        rootFolder?.let(folderStack::add)
         selected.clear()
         search = ""
         showFavorites = false
@@ -203,7 +216,7 @@ private fun FileMasterScreen(
 
     LaunchedEffect(rootUri, activeSection, refreshKey) {
         if (activeSection in setOf("Images", "Videos", "Music", "Documents")) {
-            val root = rootUri?.let { DocumentFile.fromTreeUri(context, it) }
+            val root = rootFolder
             categoryEntries = if (root == null) emptyList() else withContext(Dispatchers.IO) {
                 findCategoryDocuments(root, activeSection)
             }
@@ -213,7 +226,7 @@ private fun FileMasterScreen(
     }
     LaunchedEffect(rootUri, refreshKey, activeSection) {
         if (activeSection == "Home") {
-            val root = rootUri?.let { DocumentFile.fromTreeUri(context, it) }
+            val root = rootFolder
             dashboardSummary = if (root == null) null else withContext(Dispatchers.IO) {
                 runCatching { calculateStorage(root) }.getOrNull()
             }
@@ -221,7 +234,7 @@ private fun FileMasterScreen(
     }
 
     val currentFolder = folderStack.lastOrNull()
-    val trashFolder = remember(rootUri, refreshKey) { rootUri?.let { DocumentFile.fromTreeUri(context, it)?.findFile(".FileMaster_Trash") } }
+    val trashFolder = remember(rootFolder?.uri, refreshKey) { rootFolder?.findFile(".FileMaster_Trash") }
     val isTrashFolder = currentFolder?.name == ".FileMaster_Trash"
     val allEntries = remember(currentFolder?.uri, refreshKey) {
         currentFolder?.listFiles()
@@ -284,7 +297,7 @@ private fun FileMasterScreen(
         selected.clear()
         if (section == "Browse") {
             folderStack.clear()
-            rootUri?.let { DocumentFile.fromTreeUri(context, it) }?.let(folderStack::add)
+            rootFolder?.let(folderStack::add)
         }
     }
 
@@ -453,7 +466,7 @@ private fun FileMasterScreen(
                             val trash = trashFolder
                             if (trash != null) {
                                 folderStack.clear()
-                                rootUri?.let { DocumentFile.fromTreeUri(context, it) }?.let(folderStack::add)
+                                rootFolder?.let(folderStack::add)
                                 folderStack.add(trash)
                                 activeSection = "Browse"
                                 showFavorites = false
@@ -507,7 +520,7 @@ private fun FileMasterScreen(
             )
         },
         floatingActionButton = {
-            if (rootUri != null && activeSection != "Home") {
+            if (rootFolder != null && activeSection != "Home") {
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (clipboard.isNotEmpty()) {
                         SmallFloatingActionButton(onClick = {
@@ -550,19 +563,28 @@ private fun FileMasterScreen(
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
-            if (rootUri == null) {
+            if (!hasAllFilesAccess) {
                 Spacer(Modifier.height(18.dp))
                 Text("Your files, one place", style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(8.dp))
-                Text("Choose a storage folder to start using FileMaster. You can change this permission any time.")
+                Text("To show all normal files and folders from Internal Storage, allow FileMaster to manage all files. Android keeps system-private folders protected.")
                 Spacer(Modifier.height(18.dp))
-                Button(onClick = onPickFolder, modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")))
+                    }.onFailure {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+                            .onFailure { notify("Open Android Settings and allow All files access for FileMaster") }
+                    }
+                }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.FolderOpen, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Choose main storage folder")
+                    Text("Allow access to all files")
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("Android will ask you to select the folder FileMaster may manage.", style = MaterialTheme.typography.bodySmall,
+                OutlinedButton(onClick = onPickFolder, modifier = Modifier.fillMaxWidth()) { Text("Use one selected folder instead") }
+                Spacer(Modifier.height(8.dp))
+                Text("After granting access, return to FileMaster. Main Storage will open the phone's shared Internal Storage.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else if (activeSection == "Home") {
                 Column(Modifier.fillMaxSize()) {
@@ -572,7 +594,7 @@ private fun FileMasterScreen(
                     ) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("MAIN STORAGE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text(DocumentFile.fromTreeUri(context, rootUri)?.name ?: "Selected folder",
+                            Text(rootFolder?.name ?: "Internal Storage",
                                 style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val summary = dashboardSummary
@@ -581,9 +603,9 @@ private fun FileMasterScreen(
                                     ?: "Reading selected folder…",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
-                            Text("Counts are for the selected folder and include Recycle Bin contents.",
+                            Text(if (hasAllFilesAccess) "Counts cover accessible shared Internal Storage." else "Counts are for the selected folder.",
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            OutlinedButton(onClick = onPickFolder) { Text("Change storage folder") }
+                            OutlinedButton(onClick = onPickFolder) { Text("Choose a different folder") }
                         }
                     }
                     Spacer(Modifier.height(14.dp))
@@ -781,7 +803,7 @@ private fun FileMasterScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val destination = rootUri?.let { DocumentFile.fromTreeUri(context, it) }
+                    val destination = rootFolder
                     val name = newFileName.trim()
                     if (destination == null || name.isBlank() || name.contains("/") || name.contains("\\")) {
                         notify("Enter a valid file name")
@@ -818,13 +840,13 @@ private fun FileMasterScreen(
                         label = { Text("Document title") }, singleLine = true)
                     OutlinedTextField(value = pdfBody, onValueChange = { pdfBody = it },
                         label = { Text("Write your document") }, minLines = 6, maxLines = 12)
-                    Text("The PDF will be saved in your selected Main Storage folder.",
+                    Text("The PDF will be saved in the Main Storage root folder.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val destination = rootUri?.let { DocumentFile.fromTreeUri(context, it) }
+                    val destination = rootFolder
                     val name = pdfFileName.trim()
                     if (destination == null || name.isBlank() || name.contains("/") || name.contains("\\") || pdfBody.isBlank()) {
                         notify("Enter a valid name and some document text")
@@ -1035,7 +1057,7 @@ private fun FileMasterScreen(
                                         if (!item.delete()) error("Could not permanently delete item")
                                     }
                                 } else {
-                                    val root = rootUri?.let { DocumentFile.fromTreeUri(context, it) }
+                                    val root = rootFolder
                                         ?: error("Root folder unavailable")
                                     val trash = root.findFile(".FileMaster_Trash")
                                         ?: root.createDirectory(".FileMaster_Trash")
