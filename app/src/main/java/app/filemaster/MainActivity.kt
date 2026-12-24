@@ -211,7 +211,7 @@ private fun FileMasterScreen(
                                     val result = withContext(Dispatchers.IO) {
                                         runCatching {
                                             pending.forEach { source ->
-                                                if (source.uri != destination.uri && !isDescendant(destination, source)) {
+                                                if (source.uri != destination.uri && source.parentFile?.uri != destination.uri && !isDescendant(destination, source)) {
                                                     copyDocument(source, destination, context)
                                                     if (cut) source.delete()
                                                 }
@@ -405,6 +405,7 @@ private fun uniqueName(destination: DocumentFile, original: String, directory: B
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileListItem(file: DocumentFile, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     ListItem(
@@ -418,6 +419,7 @@ private fun FileListItem(file: DocumentFile, selected: Boolean, onClick: () -> U
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileGridItem(file: DocumentFile, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     Card(
