@@ -7,7 +7,9 @@ FileMaster is an offline-first Android file manager built with Kotlin and Jetpac
 - Android Storage Access Framework folder picker with persisted folder access.
 - Remembers the last selected folder and Dark/Light theme.
 - Nested folder navigation with List and Grid views.
-- Search within the current folder.
+- Search within the current folder or recursively through subfolders.
+- Sort by name, date, size, or type; switch ascending/descending.
+- Save favorite files for quick access.
 - Open files through Android's compatible apps.
 - Create folders, multi-select, copy, cut, paste, and rename.
 - Recycle Bin stored inside the selected root folder; restore items to the selected root or permanently delete them from the bin.
@@ -19,7 +21,8 @@ FileMaster is an offline-first Android file manager built with Kotlin and Jetpac
 
 - Recycle Bin restore returns items to the selected root folder, not their original subfolder.
 - ZIP support only: encrypted ZIP, 7z, and RAR are not implemented yet.
-- Search currently covers only the open folder, not all nested folders.
+- Recursive search is available with a 10,000-item scan cap and up to 1,000 displayed matches.
+- Favorites currently saves files (not folders) using their SAF document URIs.
 - No runtime testing on a physical Android phone has been completed yet. A successful CI build confirms compilation and APK packaging, not every file-provider operation.
 - Android controls folder access through the Storage Access Framework. Protected system folders and other apps' private data are not accessible.
 
