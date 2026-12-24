@@ -475,7 +475,7 @@ private fun FileMasterScreen(
                             FileListItem(file, file.uri in selected, {
                                 if (selected.isNotEmpty()) toggleSelection(selected, file.uri)
                                 else if (file.isDirectory) { folderStack.add(file); showFavorites = false; search = "" }
-                                else onOpenFile(file)
+                                else { recordRecent(context, file); onOpenFile(file) }
                             }, { toggleSelection(selected, file.uri) })
                             HorizontalDivider()
                         }
