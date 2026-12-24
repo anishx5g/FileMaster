@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
@@ -372,7 +374,7 @@ private fun FileMasterScreen(
                 title = { Text(if (selected.isEmpty()) "FileMaster" else "${selected.size} selected") },
                 navigationIcon = {
                     if (selected.isNotEmpty()) {
-                        IconButton(onClick = { selected.clear() }) { Icon(Icons.Default.ArrowBack, "Clear selection") }
+                        IconButton(onClick = { selected.clear(); showActionMenu = false }) { Icon(Icons.Default.ArrowBack, "Clear selection") }
                     } else if (folderStack.size > 1 || activeSection != "Home") {
                         IconButton(onClick = {
                             if (folderStack.size > 1) folderStack.removeAt(folderStack.lastIndex)
@@ -870,7 +872,10 @@ private fun FileMasterScreen(
                                             else -> openOrPreview(file)
                                         }
                                     }
-                                }, { toggleSelection(selected, file.uri) }, { toggleSelection(selected, file.uri) })
+                                }, {
+                                    if (file.uri !in selected) { selected.clear(); selected.add(file.uri) }
+                                    showActionMenu = true
+                                }, { toggleSelection(selected, file.uri) })
                                 HorizontalDivider()
                             }
                         }
@@ -1597,9 +1602,9 @@ private fun findCategoryDocuments(
         // where MediaStore does not expose a category index.
     }
 
-    // SAF-only users may not have broad MediaStore visibility; include files reachable
-    // from the selected storage tree. The all-files-access path is indexed by MediaStore.
-    if (results.isEmpty() && root != null) {
+    // Document providers do not consistently index office/text files in MediaStore.
+    // Merge a recursive storage scan for Documents; use it as a fallback for other sections.
+    if ((category == "Documents" || results.isEmpty()) && root != null) {
         val pending = ArrayDeque<DocumentFile>()
         pending.add(root)
         var visited = 0
