@@ -182,6 +182,10 @@ private fun FileMasterScreen(
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewLoading by remember { mutableStateOf(false) }
     var previewError by remember { mutableStateOf<String?>(null) }
+    var previewIsText by remember { mutableStateOf(false) }
+    var previewEditing by remember { mutableStateOf(false) }
+    var showSaveAsDialog by remember { mutableStateOf(false) }
+    var saveAsName by remember { mutableStateOf("") }
     var showRename by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showActionMenu by remember { mutableStateOf(false) }
@@ -335,6 +339,8 @@ private fun FileMasterScreen(
         previewFile = file
         previewText = ""
         previewBitmap = null
+        previewIsText = isText
+        previewEditing = false
         previewError = null
         previewLoading = true
         scope.launch {
@@ -887,7 +893,7 @@ private fun FileMasterScreen(
 
     if (previewFile != null) {
         AlertDialog(
-            onDismissRequest = { previewFile = null; previewBitmap = null },
+            onDismissRequest = { previewFile = null; previewBitmap = null; previewEditing = false },
             title = { Text(previewFile?.name ?: "Preview", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
                 when {
@@ -895,11 +901,87 @@ private fun FileMasterScreen(
                     previewError != null -> Text(previewError!!)
                     previewBitmap != null -> Image(bitmap = previewBitmap!!.asImageBitmap(), contentDescription = previewFile?.name,
                         modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp), contentScale = ContentScale.Fit)
+                    previewIsText && previewEditing -> OutlinedTextField(
+                        value = previewText,
+                        onValueChange = { previewText = it },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 260.dp, max = 520.dp),
+                        label = { Text("Text content") },
+                        minLines = 10,
+                        maxLines = 20
+                    )
                     else -> Text(previewText, modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
                         style = MaterialTheme.typography.bodySmall)
                 }
             },
-            confirmButton = { TextButton(onClick = { previewFile = null; previewBitmap = null }) { Text("Close") } }
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (previewIsText && !previewLoading && previewError == null) {
+                        if (!previewEditing) {
+                            TextButton(onClick = { previewEditing = true }) { Text("Edit") }
+                        } else {
+                            TextButton(onClick = {
+                                val target = previewFile
+                                if (target == null) notify("File is no longer available")
+                                else scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching { writeTextDocument(context, target, previewText) }
+                                    }
+                                    if (result.isSuccess) {
+                                        previewEditing = false
+                                        notify("Saved to the same file")
+                                        onRefresh()
+                                    } else notify("Save failed: this location may be read-only")
+                                }
+                            }) { Text("Save") }
+                            TextButton(onClick = {
+                                saveAsName = previewFile?.name ?: "Copy.txt"
+                                showSaveAsDialog = true
+                            }) { Text("Save As") }
+                        }
+                    }
+                    TextButton(onClick = { previewFile = null; previewBitmap = null; previewEditing = false }) { Text("Close") }
+                }
+            }
+        )
+    }
+
+    if (showSaveAsDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveAsDialog = false },
+            title = { Text("Save text as a new file") },
+            text = {
+                OutlinedTextField(
+                    value = saveAsName,
+                    onValueChange = { saveAsName = it },
+                    label = { Text("New file name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val source = previewFile
+                    val name = saveAsName.trim()
+                    if (source == null || name.isBlank() || name.contains("/") || name.contains("\\\\")) {
+                        notify("Enter a valid file name")
+                    } else {
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val parent = source.parentFile ?: rootFolder ?: error("Destination folder unavailable")
+                                    createTextCopy(context, parent, name, previewText)
+                                }
+                            }
+                            if (result.isSuccess) {
+                                showSaveAsDialog = false
+                                previewEditing = false
+                                notify("Saved as a new file; original unchanged")
+                                onRefresh()
+                            } else notify("Save As failed: check folder access")
+                        }
+                    }
+                }) { Text("Save As") }
+            },
+            dismissButton = { TextButton(onClick = { showSaveAsDialog = false }) { Text("Cancel") } }
         )
     }
 
@@ -1570,41 +1652,10 @@ private fun findCategoryDocuments(
         }
     }
 
+    // Scan the storage tree directly instead of depending on MediaStore's indexed rows.
+    // This also finds documents and media on devices where MediaStore permissions/indexing differ.
     val results = LinkedHashMap<String, DocumentFile>()
-    val collection = MediaStore.Files.getContentUri("external")
-    val projection = arrayOf(
-        MediaStore.MediaColumns._ID,
-        MediaStore.MediaColumns.DISPLAY_NAME,
-        MediaStore.MediaColumns.MIME_TYPE
-    )
-    try {
-        context.contentResolver.query(
-            collection,
-            projection,
-            null,
-            null,
-            "${MediaStore.MediaColumns.DISPLAY_NAME} COLLATE NOCASE ASC"
-        )?.use { cursor ->
-            val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-            val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-            val mimeColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
-            while (cursor.moveToNext()) {
-                val name = cursor.getString(nameColumn) ?: continue
-                val mime = if (cursor.isNull(mimeColumn)) null else cursor.getString(mimeColumn)
-                if (matches(name, mime)) {
-                    val uri = ContentUris.withAppendedId(collection, cursor.getLong(idColumn))
-                    DocumentFile.fromSingleUri(context, uri)?.let { results[uri.toString()] = it }
-                }
-            }
-        }
-    } catch (_: Exception) {
-        // The recursive storage scan below is retained as a fallback for providers/devices
-        // where MediaStore does not expose a category index.
-    }
-
-    // Document providers do not consistently index office/text files in MediaStore.
-    // Merge a recursive storage scan for Documents; use it as a fallback for other sections.
-    if ((category == "Documents" || results.isEmpty()) && root != null) {
+    if (root != null) {
         val pending = ArrayDeque<DocumentFile>()
         pending.add(root)
         var visited = 0
@@ -1738,6 +1789,34 @@ private fun wrapPdfLines(text: String, paint: android.graphics.Paint, maxWidth: 
         }
     }
     return lines
+}
+
+private fun writeTextDocument(context: android.content.Context, file: DocumentFile, content: String) {
+    require(content.length <= 2_000_000) { "Text editor supports files up to 2 MB." }
+    val output = context.contentResolver.openOutputStream(file.uri, "wt")
+        ?: context.contentResolver.openOutputStream(file.uri, "w")
+        ?: error("Cannot write to this file")
+    output.bufferedWriter(Charsets.UTF_8).use { it.write(content) }
+}
+
+private fun createTextCopy(
+    context: android.content.Context,
+    destination: DocumentFile,
+    requestedName: String,
+    content: String
+) {
+    require(content.length <= 2_000_000) { "Text editor supports files up to 2 MB." }
+    require(requestedName.isNotBlank() && !requestedName.contains("/") && !requestedName.contains("\\\\"))
+    val target = destination.createFile("text/plain", uniqueName(destination, requestedName, false))
+        ?: error("Cannot create new text file")
+    try {
+        val output = context.contentResolver.openOutputStream(target.uri, "w")
+            ?: error("Cannot write new text file")
+        output.bufferedWriter(Charsets.UTF_8).use { it.write(content) }
+    } catch (error: Exception) {
+        target.delete()
+        throw error
+    }
 }
 
 private fun readTextPreview(context: android.content.Context, file: DocumentFile): String {
