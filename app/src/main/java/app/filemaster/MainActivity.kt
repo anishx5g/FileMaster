@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.ContentUris
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
@@ -183,7 +184,14 @@ private fun FileMasterScreen(
     var previewLoading by remember { mutableStateOf(false) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var previewIsText by remember { mutableStateOf(false) }
+    var previewIsImage by remember { mutableStateOf(false) }
     var previewEditing by remember { mutableStateOf(false) }
+    var imageEditing by remember { mutableStateOf(false) }
+    var imageSaveAsName by remember { mutableStateOf("") }
+    var showImageSaveAsDialog by remember { mutableStateOf(false) }
+    var showImageResizeDialog by remember { mutableStateOf(false) }
+    var resizeWidth by remember { mutableStateOf("") }
+    var resizeHeight by remember { mutableStateOf("") }
     var showSaveAsDialog by remember { mutableStateOf(false) }
     var saveAsName by remember { mutableStateOf("") }
     var showRename by remember { mutableStateOf(false) }
@@ -340,7 +348,9 @@ private fun FileMasterScreen(
         previewText = ""
         previewBitmap = null
         previewIsText = isText
+        previewIsImage = isImage
         previewEditing = false
+        imageEditing = false
         previewError = null
         previewLoading = true
         scope.launch {
@@ -891,7 +901,123 @@ private fun FileMasterScreen(
         }
     }
 
-    if (previewFile != null) {
+    if (previewFile != null && previewIsImage) {
+        Dialog(
+            onDismissRequest = { previewFile = null; previewBitmap = null; imageEditing = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { previewFile = null; previewBitmap = null; imageEditing = false }) {
+                            Icon(Icons.Default.ArrowBack, "Back")
+                        }
+                        Text(
+                            previewFile?.name ?: "Image",
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        TextButton(onClick = { imageEditing = !imageEditing }) {
+                            Text(if (imageEditing) "Done" else "Edit")
+                        }
+                    }
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when {
+                            previewLoading -> CircularProgressIndicator()
+                            previewError != null -> Text(previewError!!)
+                            previewBitmap != null -> Image(
+                                bitmap = previewBitmap!!.asImageBitmap(),
+                                contentDescription = previewFile?.name,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+                    }
+                    if (imageEditing && previewBitmap != null) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                TextButton(onClick = { previewBitmap = rotateBitmap(previewBitmap!!, 90f) }) { Text("Rotate ↻") }
+                                TextButton(onClick = { previewBitmap = flipBitmap(previewBitmap!!) }) { Text("Flip") }
+                                TextButton(onClick = { previewBitmap = cropCenterBitmap(previewBitmap!!, 0.8f) }) { Text("Crop") }
+                                TextButton(onClick = {
+                                    resizeWidth = previewBitmap!!.width.toString()
+                                    resizeHeight = previewBitmap!!.height.toString()
+                                    showImageResizeDialog = true
+                                }) { Text("Resize") }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        val source = previewFile
+                                        val bitmap = previewBitmap
+                                        if (source == null || bitmap == null) notify("Image unavailable")
+                                        else scope.launch {
+                                            val result = withContext(Dispatchers.IO) {
+                                                runCatching { saveBitmapToDocument(context, source, bitmap) }
+                                            }
+                                            if (result.isSuccess) {
+                                                imageEditing = false
+                                                notify("Image saved")
+                                                onRefresh()
+                                            } else notify("Save failed: file may be read-only")
+                                        }
+                                    }
+                                ) { Text("Save") }
+                                Button(
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        imageSaveAsName = previewFile?.name ?: "Edited image.jpg"
+                                        showImageSaveAsDialog = true
+                                    }
+                                ) { Text("Save As") }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = {
+                                val target = previewFile ?: return@TextButton
+                                if (favorites.any { it == target.uri }) {
+                                    favorites.remove(target.uri)
+                                } else favorites.add(target.uri)
+                                context.getSharedPreferences("filemaster", android.content.Context.MODE_PRIVATE)
+                                    .edit().putStringSet("favorites", favorites.map { it.toString() }.toSet()).apply()
+                                notify(if (target.uri in favorites) "Added to Favorites" else "Removed from Favorites")
+                            }) { Text(if (previewFile?.uri in favorites) "♥" else "♡") }
+                            TextButton(onClick = { imageEditing = true }) { Text("Edit") }
+                            TextButton(onClick = {
+                                val target = previewFile
+                                if (target != null) {
+                                    imageSaveAsName = target.name ?: "Image copy.jpg"
+                                    showImageSaveAsDialog = true
+                                }
+                            }) { Text("Save As") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (previewFile != null && !previewIsImage) {
         AlertDialog(
             onDismissRequest = { previewFile = null; previewBitmap = null; previewEditing = false },
             title = { Text(previewFile?.name ?: "Preview", maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -899,8 +1025,6 @@ private fun FileMasterScreen(
                 when {
                     previewLoading -> Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     previewError != null -> Text(previewError!!)
-                    previewBitmap != null -> Image(bitmap = previewBitmap!!.asImageBitmap(), contentDescription = previewFile?.name,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp), contentScale = ContentScale.Fit)
                     previewIsText && previewEditing -> OutlinedTextField(
                         value = previewText,
                         onValueChange = { previewText = it },
@@ -942,6 +1066,73 @@ private fun FileMasterScreen(
                     TextButton(onClick = { previewFile = null; previewBitmap = null; previewEditing = false }) { Text("Close") }
                 }
             }
+        )
+    }
+
+    if (showImageSaveAsDialog) {
+        AlertDialog(
+            onDismissRequest = { showImageSaveAsDialog = false },
+            title = { Text("Save image as") },
+            text = {
+                OutlinedTextField(
+                    value = imageSaveAsName,
+                    onValueChange = { imageSaveAsName = it },
+                    label = { Text("New image name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val source = previewFile
+                    val bitmap = previewBitmap
+                    val name = imageSaveAsName.trim()
+                    if (source == null || bitmap == null || name.isBlank() || name.contains("/") || name.contains("\\\\")) {
+                        notify("Enter a valid image name")
+                    } else scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val parent = source.parentFile ?: rootFolder ?: error("Destination folder unavailable")
+                                saveBitmapAsNewDocument(context, parent, name, bitmap)
+                            }
+                        }
+                        if (result.isSuccess) {
+                            showImageSaveAsDialog = false
+                            imageEditing = false
+                            notify("Saved as a new image; original unchanged")
+                            onRefresh()
+                        } else notify("Save As failed: check folder access")
+                    }
+                }) { Text("Save As") }
+            },
+            dismissButton = { TextButton(onClick = { showImageSaveAsDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showImageResizeDialog) {
+        AlertDialog(
+            onDismissRequest = { showImageResizeDialog = false },
+            title = { Text("Resize image") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = resizeWidth, onValueChange = { resizeWidth = it.filter(Char::isDigit) },
+                        label = { Text("Width (pixels)") }, singleLine = true)
+                    OutlinedTextField(value = resizeHeight, onValueChange = { resizeHeight = it.filter(Char::isDigit) },
+                        label = { Text("Height (pixels)") }, singleLine = true)
+                    Text("Use a reasonable size to avoid high memory use.", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val w = resizeWidth.toIntOrNull()
+                    val h = resizeHeight.toIntOrNull()
+                    if (w == null || h == null || w !in 1..8192 || h !in 1..8192) notify("Enter width and height from 1 to 8192")
+                    else {
+                        previewBitmap = resizeBitmap(previewBitmap!!, w, h)
+                        showImageResizeDialog = false
+                    }
+                }) { Text("Apply") }
+            },
+            dismissButton = { TextButton(onClick = { showImageResizeDialog = false }) { Text("Cancel") } }
         )
     }
 
@@ -1823,6 +2014,82 @@ private fun readTextPreview(context: android.content.Context, file: DocumentFile
     require(file.length() <= 1024L * 1024L) { "Text preview is limited to files up to 1 MB." }
     val input = context.contentResolver.openInputStream(file.uri) ?: error("Cannot open file")
     return input.bufferedReader(Charsets.UTF_8).use { it.readText() }
+}
+
+private fun rotateBitmap(source: Bitmap, degrees: Float): Bitmap {
+    val matrix = Matrix().apply { postRotate(degrees) }
+    return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+}
+
+private fun flipBitmap(source: Bitmap): Bitmap {
+    val matrix = Matrix().apply { postScale(-1f, 1f) }
+    return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+}
+
+private fun cropCenterBitmap(source: Bitmap, percent: Float): Bitmap {
+    val fraction = percent.coerceIn(0.1f, 1f)
+    val width = (source.width * fraction).toInt().coerceAtLeast(1)
+    val height = (source.height * fraction).toInt().coerceAtLeast(1)
+    val left = (source.width - width) / 2
+    val top = (source.height - height) / 2
+    return Bitmap.createBitmap(source, left, top, width, height)
+}
+
+private fun resizeBitmap(source: Bitmap, width: Int, height: Int): Bitmap {
+    return Bitmap.createScaledBitmap(source, width, height, true)
+}
+
+private fun imageFormat(name: String): Bitmap.CompressFormat {
+    return when (name.substringAfterLast(".", "").lowercase()) {
+        "png" -> Bitmap.CompressFormat.PNG
+        "webp" -> Bitmap.CompressFormat.WEBP
+        else -> Bitmap.CompressFormat.JPEG
+    }
+}
+
+private fun imageMime(name: String): String {
+    return when (name.substringAfterLast(".", "").lowercase()) {
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        "bmp" -> "image/bmp"
+        else -> "image/jpeg"
+    }
+}
+
+private fun writeBitmap(context: android.content.Context, uri: Uri, name: String, bitmap: Bitmap) {
+    val output = context.contentResolver.openOutputStream(uri, "wt")
+        ?: context.contentResolver.openOutputStream(uri, "w")
+        ?: error("Cannot write image")
+    output.use { stream ->
+        val ok = bitmap.compress(imageFormat(name), 95, stream)
+        if (!ok) error("Image encoding failed")
+        stream.flush()
+    }
+}
+
+private fun saveBitmapToDocument(context: android.content.Context, target: DocumentFile, bitmap: Bitmap) {
+    require(target.name.orEmpty().substringAfterLast(".", "").lowercase() !in setOf("gif", "heic", "heif", "avif", "bmp")) {
+        "Saving this image format in-place is not supported. Use Save As with JPG, PNG or WEBP."
+    }
+    writeBitmap(context, target.uri, target.name ?: "image.jpg", bitmap)
+}
+
+private fun saveBitmapAsNewDocument(
+    context: android.content.Context,
+    destination: DocumentFile,
+    requestedName: String,
+    bitmap: Bitmap
+) {
+    val name = if (requestedName.contains(".")) requestedName else "$requestedName.jpg"
+    require(name.isNotBlank() && !name.contains("/") && !name.contains("\\\\"))
+    val target = destination.createFile(imageMime(name), uniqueName(destination, name, false))
+        ?: error("Cannot create new image")
+    try {
+        writeBitmap(context, target.uri, target.name ?: name, bitmap)
+    } catch (error: Exception) {
+        target.delete()
+        throw error
+    }
 }
 
 private fun readImagePreview(context: android.content.Context, uri: Uri): Bitmap? {
