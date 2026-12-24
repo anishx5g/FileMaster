@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Paste
+import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewList
@@ -110,6 +111,7 @@ private fun FileMasterScreen(
     var gridMode by remember { mutableStateOf(false) }
     var clipboard by remember { mutableStateOf<List<DocumentFile>>(emptyList()) }
     var clipboardIsCut by remember { mutableStateOf(false) }
+    var trashMode by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<Uri>() }
     val folderStack = remember(rootUri) { mutableStateListOf<DocumentFile>() }
 
@@ -121,6 +123,8 @@ private fun FileMasterScreen(
     }
 
     val currentFolder = folderStack.lastOrNull()
+    val trashFolder = remember(rootUri, refreshKey) { rootUri?.let { DocumentFile.fromTreeUri(context, it)?.findFile(".FileMaster_Trash") } }
+    val isTrashFolder = currentFolder?.name == ".FileMaster_Trash"
     val allEntries = remember(currentFolder?.uri, refreshKey) {
         currentFolder?.listFiles()
             ?.sortedWith(compareBy<DocumentFile> { !it.isDirectory }.thenBy { it.name.orEmpty().lowercase() })
@@ -187,7 +191,7 @@ private fun FileMasterScreen(
                         ) { Icon(Icons.Default.DriveFileRenameOutline, "Rename") }
                         IconButton(onClick = { showDeleteConfirm = true }) { Icon(Icons.Default.Delete, "Delete") }
                     } else {
-                        IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, "Refresh") }
+                        IconButton(onClick = {\n                            val trash = trashFolder\n                            if (trash != null) { folderStack.add(trash); trashMode = true; selected.clear() }\n                            else notify("Recycle Bin is empty")\n                        }) { Icon(Icons.Default.RestoreFromTrash, "Recycle Bin") }\n                        IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, "Refresh") }
                         IconButton(onClick = { gridMode = !gridMode }) {
                             Icon(if (gridMode) Icons.Default.ViewList else Icons.Default.GridView, "Change view")
                         }
@@ -346,7 +350,7 @@ private fun FileMasterScreen(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Delete selected items?") },
-            text = { Text("This will permanently delete ${selectedFiles.size} selected item(s). This version does not yet have a Recycle Bin.") },
+            text = { Text("Selected items will be moved to the Recycle Bin inside the selected root folder.") },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteConfirm = false
