@@ -252,13 +252,13 @@ private fun FileMasterScreen(
                             }) { Text("Restore") }
                         }
                         TextButton(onClick = {
-                            selectedFiles.forEach { file ->
+                            selectedFiles.filterNot { it.isDirectory }.forEach { file ->
                                 if (file.uri !in favorites) favorites.add(file.uri)
                             }
                             context.getSharedPreferences("filemaster", android.content.Context.MODE_PRIVATE).edit()
                                 .putStringSet("favorites", favorites.map { it.toString() }.toSet()).apply()
                             selected.clear()
-                            notify("Added to Favorites")
+                            notify("Favorite files saved")
                         }) { Text("☆ Favorite") }
                         IconButton(onClick = {
                             clipboard = selectedFiles
@@ -429,7 +429,7 @@ private fun FileMasterScreen(
                     Text("Include subfolders", style = MaterialTheme.typography.bodySmall)
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(if (showFavorites) "Favorites" else currentFolder?.name ?: "Selected folder", style = MaterialTheme.typography.titleSmall,
+                Text(if (showFavorites) "Favorite files" else currentFolder?.name ?: "Selected folder", style = MaterialTheme.typography.titleSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${visibleEntries.size} items • Sorted by $sortMode", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
