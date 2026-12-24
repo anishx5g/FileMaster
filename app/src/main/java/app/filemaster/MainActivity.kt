@@ -598,7 +598,7 @@ private fun FileMasterScreen(
                     ) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("MAIN STORAGE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text(rootFolder?.name ?: "Internal Storage",
+                            Text(if (hasAllFilesAccess) "Internal Storage" else rootFolder?.name ?: "Selected folder",
                                 style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val summary = dashboardSummary
